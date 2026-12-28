@@ -39,6 +39,7 @@ export async function convertCss(css: string): Promise<string> {
   })
   precomputeMixes(root)
   addTranslateFallback(root)
+  expandLogicalPairs(root)
 
   const flat = await postcss([
     cascadeLayers({ onRevertLayerKeyword: false, onConditionalRulesChangingLayerOrder: false }),
@@ -51,6 +52,37 @@ export async function convertCss(css: string): Promise<string> {
     targets: { safari: (14 << 16) | (1 << 8) },
   })
   return code.toString()
+}
+
+const SIDES: Record<string, string[]> = {
+  "padding-inline": ["padding-left", "padding-right"],
+  "padding-block": ["padding-top", "padding-bottom"],
+  "margin-inline": ["margin-left", "margin-right"],
+  "margin-block": ["margin-top", "margin-bottom"],
+  "inset-inline": ["left", "right"],
+  "inset-block": ["top", "bottom"],
+  "scroll-padding-block": ["scroll-padding-top", "scroll-padding-bottom"],
+  "scroll-margin-block": ["scroll-margin-top", "scroll-margin-bottom"],
+}
+
+/**
+ * padding-inline and friends become left/right and top/bottom. Safari 14.1
+ * drops these shorthands when the value holds a var(), which is every Tailwind
+ * px-*, py-*, mx-* and inset-*, so text ended up touching the edges.
+ */
+function expandLogicalPairs(root: Root): void {
+  root.walkDecls((d) => {
+    const parts = postcss.list.space(d.value)
+    const sides = SIDES[d.prop]
+    if (sides) {
+      sides.forEach((prop, i) => d.cloneBefore({ prop, value: parts[i] ?? parts[0] }))
+      d.remove()
+    } else if (d.prop === "inset") {
+      const [top, right = top, bottom = top, left = right] = parts
+      Object.entries({ top, right, bottom, left }).forEach(([prop, value]) => d.cloneBefore({ prop, value }))
+      d.remove()
+    }
+  })
 }
 
 /** Engines without the `translate` property get the same move as a transform. */

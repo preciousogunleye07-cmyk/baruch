@@ -376,6 +376,8 @@ pub async fn start_transcription(
                 check_reading_mode(&app_clone, &transcript, direct_found);
                 if direct_found {
                     log::info!("[DET-SEMANTIC] Skipped — utterance is a spoken reference");
+                } else if only_directions(&transcript) {
+                    log::info!("[DET-SEMANTIC] Skipped — nothing quoted, only directions");
                 } else {
                     run_semantic_detection(&app_clone, &transcript);
                 }
@@ -592,6 +594,23 @@ fn run_direct_detection(app: &AppHandle, transcript: &str) -> bool {
 }
 
 /// Run FTS5-only detection. ONNX/vector pipeline is skipped for speed.
+/// True for "okay next verse" or "let's go back to chapter 2": words that move
+/// around the Bible rather than quote it. Searching for those finds verses
+/// that merely contain "next". A quotation needs at least four other words.
+fn only_directions(transcript: &str) -> bool {
+    const DIRECTIONS: &[&str] = &[
+        "next", "previous", "last", "verse", "verses", "chapter", "chapters", "back", "go", "going", "to", "the",
+        "one", "let", "lets", "us", "okay", "ok", "please", "read", "now", "and", "in", "from", "open", "turn",
+        "your", "bible", "bibles", "book", "of", "again", "can", "you", "we", "at", "look",
+    ];
+    let words = transcript.to_lowercase().replace(['\'', '’'], "");
+    words
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty() && !w.chars().all(|c| c.is_ascii_digit()) && !DIRECTIONS.contains(w))
+        .count()
+        < 4
+}
+
 /// FTS5 phrase match finds exact scripture quotes; direct detection handles
 /// verse references; ONNX can be re-enabled later with parallelized vector search.
 fn run_semantic_detection(app: &AppHandle, transcript: &str) {
@@ -1082,4 +1101,19 @@ pub fn check_speech(model: &str, wav: &str) -> Result<(), String> {
 fn whisper_threads() -> i32 {
     let threads = std::thread::available_parallelism().map_or(4, usize::from);
     i32::try_from(threads / 2).unwrap_or(4).clamp(2, 8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::only_directions;
+
+    #[test]
+    fn directions_are_not_searched_as_scripture() {
+        for text in ["next verse", "next verse let's go to the previous one", "okay let’s go back to", "chapter 2 verse"] {
+            assert!(only_directions(text), "{text}");
+        }
+        for text in ["the lord is my shepherd I shall not want", "in the beginning God created the heaven and the earth"] {
+            assert!(!only_directions(text), "{text}");
+        }
+    }
 }

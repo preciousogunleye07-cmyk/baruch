@@ -134,67 +134,15 @@ export function TranscriptPanel() {
         })
     }
 
-    // Auto-queue high-confidence detections
+    // The queue is the operator's own list, so heard verses are not added to
+    // it. One that is already there lights up.
     for (const d of detections) {
-      // Check if this detection refines an existing chapter-only queue item
-      if (
-        !d.is_chapter_only &&
-        d.source === "direct" &&
-        useQueueStore
-          .getState()
-          .updateEarlyRef(
-            d.book_number,
-            d.chapter,
-            d.verse,
-            d.verse_ref,
-            d.verse_text,
-          )
-      ) {
-        continue
-      }
-
-      if (d.auto_queued) {
-        const queue = useQueueStore.getState()
-        // For chapter-only detections, match by book+chapter (any verse) to
-        // avoid re-adding "Mark 1:1" when "Mark 1:2" already exists from a
-        // previous chapter-only → refinement cycle.
-        const dupIdx = d.is_chapter_only
-          ? queue.items.findIndex(
-              (i) =>
-                i.verse.book_number === d.book_number &&
-                i.verse.chapter === d.chapter,
-            )
-          : queue.findDuplicate(d.book_number, d.chapter, d.verse)
-        if (dupIdx !== -1) {
-          const existing = queue.items[dupIdx]
-          // Backfill text if the existing item was queued without it
-          // (e.g. an earlier detection emitted with empty verse text).
-          if (!existing.verse.text && d.verse_text) {
-            queue.backfillText(existing.id, d.verse_text)
-          }
-          queue.flashItem(existing.id)
-          if (!d.is_chapter_only) queue.setActive(dupIdx)
-          continue
-        }
-        queue.addItem({
-          id: crypto.randomUUID(),
-          verse: {
-            id: 0,
-            translation_id: useBibleStore.getState().activeTranslationId,
-            book_number: d.book_number,
-            book_name: d.book_name,
-            book_abbreviation: "",
-            chapter: d.chapter,
-            verse: d.verse,
-            text: d.verse_text,
-          },
-          reference: d.verse_ref,
-          confidence: d.confidence,
-          source: d.source === "direct" ? "ai-direct" : "ai-semantic",
-          added_at: Date.now(),
-          is_chapter_only: d.is_chapter_only,
-        })
-      }
+      if (d.is_chapter_only || !d.auto_queued) continue
+      const queue = useQueueStore.getState()
+      const index = queue.findDuplicate(d.book_number, d.chapter, d.verse)
+      if (index === -1) continue
+      queue.flashItem(queue.items[index].id)
+      queue.setActive(index)
     }
   })
 
@@ -280,12 +228,12 @@ export function TranscriptPanel() {
         <Button
           variant="ghost"
           size="sm"
-          className="justify-between text-muted-foreground"
+          className="w-full min-w-0 justify-between text-muted-foreground"
           disabled={isTranscribing}
           onClick={() => openSettings("speech")}
         >
-          Listening with: {source}
-          <ChevronRightIcon className="size-4" />
+          <span className="truncate">Listening with: {source}</span>
+          <ChevronRightIcon className="size-4 shrink-0" />
         </Button>
         <Button
           className="h-11 w-full"

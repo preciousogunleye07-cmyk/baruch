@@ -19,6 +19,7 @@ const HEARD_BOOKS: &[(&str, &str)] = &[
     ("galicians", "Galatians"), ("games", "James"), ("jams", "James"),
     ("jewel", "Joel"), ("jeremy", "Jeremiah"), ("hebrew", "Hebrews"),
     ("ecclesiastics", "Ecclesiastes"), ("revelations", "Revelation"),
+    ("xr", "Exodus"), ("extra", "Exodus"), ("exit", "Exodus"), ("exodos", "Exodus"),
     ("tito", "Titus"), ("judge", "Judges"), ("proverb", "Proverbs"),
 ];
 

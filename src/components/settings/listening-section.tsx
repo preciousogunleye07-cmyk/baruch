@@ -13,12 +13,17 @@ import {
 } from "@/components/ui/select"
 import { WhisperModels } from "@/components/settings/whisper-models"
 import { CLOUD_SERVICES, cloudKey, type CloudServiceId } from "@/lib/cloud-services"
+import { cn } from "@/lib/utils"
 import { useSettingsStore } from "@/stores/settings-store"
 
 type ServiceId = CloudServiceId | "deepgram"
 
-const CHOICE =
-  "flex cursor-pointer items-start gap-3 rounded-lg border p-4 has-data-[state=checked]:border-primary has-data-[state=checked]:bg-primary/5"
+// Not :has(), which macOS 11 does not understand.
+const choiceClass = (chosen: boolean) =>
+  cn(
+    "flex cursor-pointer items-start gap-3 rounded-lg border p-4",
+    chosen && "border-primary bg-primary/5"
+  )
 
 function KeyForm({ service }: { service: ServiceId }) {
   const { cloudKeys, setCloudKeys, deepgramApiKey, setDeepgramApiKey } = useSettingsStore()
@@ -137,7 +142,7 @@ export function ListeningSection() {
         }
         className="gap-3"
       >
-        <label className={CHOICE}>
+        <label className={choiceClass(choice === "browser")}>
           <RadioGroupItem value="browser" className="mt-0.5" />
           <span className="text-sm">
             <span className="block font-medium">Online with Chrome, no key</span>
@@ -146,14 +151,14 @@ export function ListeningSection() {
             </span>
           </span>
         </label>
-        <label className={CHOICE}>
+        <label className={choiceClass(choice === "whisper")}>
           <RadioGroupItem value="whisper" className="mt-0.5" />
           <span className="text-sm">
             <span className="block font-medium">Offline, on this computer</span>
             <span className="text-muted-foreground">Free. Needs one download, then no internet.</span>
           </span>
         </label>
-        <label className={CHOICE}>
+        <label className={choiceClass(choice === "key")}>
           <RadioGroupItem value="key" className="mt-0.5" />
           <span className="text-sm">
             <span className="block font-medium">Online, with your own API key</span>
