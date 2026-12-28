@@ -32,13 +32,13 @@ async function downloadFile(url: string, dest: string): Promise<void> {
   console.log(`  ✓ Saved ${dest} (${sizeMB} MB)`)
 }
 
-async function unzip(
-  zipPath: string,
-  destDir: string,
-  exclude: string[] = []
-): Promise<void> {
-  const args = ["unzip", "-o", zipPath, "-d", destDir]
-  if (exclude.length > 0) args.push("-x", ...exclude)
+async function unzip(zipPath: string, destDir: string): Promise<void> {
+  // Windows has no unzip, but its built-in tar reads zip files. Use the full
+  // path: Git's own tar, which cannot, may come first in PATH.
+  const args =
+    process.platform === "win32"
+      ? [join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe"), "-xf", zipPath, "-C", destDir]
+      : ["unzip", "-o", zipPath, "-d", destDir]
   const proc = Bun.spawn(args, { stdout: "inherit", stderr: "inherit" })
   const exitCode = await proc.exited
   if (exitCode !== 0) {

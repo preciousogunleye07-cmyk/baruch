@@ -1,24 +1,13 @@
 /**
- * Unified pipeline: sets up everything needed for Rhema from scratch.
+ * Prepares the files that ship inside the installer: Bible sources, the
+ * SQLite database and the verse export. No Python or AI model is needed.
  *
- *   Phase 1 – Python environment (.venv + all pip deps)
- *   Phase 2 – Download Bible data (pre-built zip + cross-refs)
- *   Phase 3 – Build rhema.db (SQLite + FTS5)
- *   Phase 4 – Download & export ONNX model + INT8 quantization
- *   Phase 5 – Export KJV verses to JSON
- *   Phase 6 – Pre-compute verse embeddings
- *   Phase 7 – Download Whisper model for local STT
- *
- * Every phase is idempotent: if its output artifacts already exist it is
- * skipped. Pass --force to re-run everything regardless.
- *
- * Run: bun run setup:all
- *      bun run setup:all --force
+ * Run: bun run setup:bundle [--force]
  */
 
 import { join } from "node:path"
 import { existsSync } from "node:fs"
-import { ensurePythonEnv, PROJECT_ROOT } from "./lib/python-env"
+import { PROJECT_ROOT } from "./lib/python-env"
 
 // ── Paths ────────────────────────────────────────────────────────────
 const DATA_DIR = join(PROJECT_ROOT, "data")
@@ -62,24 +51,12 @@ async function run(
 // ── Main ─────────────────────────────────────────────────────────────
 async function main() {
   console.log("\n╔══════════════════════════════════════════════╗")
-  console.log("║   Rhema – Bundle Setup Pipeline                ║")
+  console.log("║   Baruch – Bundle Setup Pipeline               ║")
   console.log("╚══════════════════════════════════════════════╝")
   if (force) console.log("  (--force: re-running all phases)\n")
 
-  // ── Phase 1: Python environment ────────────────────────────────
-  console.log("\n━━━ Phase 1/4: Python environment ━━━")
-  await ensurePythonEnv([
-    "optimum-onnx[onnxruntime]",
-    "sentence-transformers<5.0.0",
-    "accelerate",
-    "tokenizers",
-    "numpy",
-    "torch",
-    "meaningless",
-  ])
-
-  // ── Phase 2: Bible source data (pre-built zip + cross-refs) ────
-  console.log("\n━━━ Phase 2/4: Download Bible source data ━━━")
+  // ── Phase 1: Bible source data (pre-built zip + cross-refs) ────
+  console.log("\n━━━ Phase 1/3: Download Bible source data ━━━")
   if (
     !shouldSkip(
       "Bible source data",
@@ -92,8 +69,8 @@ async function main() {
     await run(["bun", "run", join(DATA_DIR, "download-sources.ts")])
   }
 
-  // ── Phase 3: Build Bible database ──────────────────────────────
-  console.log("\n━━━ Phase 3/4: Build Bible database ━━━")
+  // ── Phase 2: Build Bible database ──────────────────────────────
+  console.log("\n━━━ Phase 2/3: Build Bible database ━━━")
   if (!shouldSkip("Bible database", DB_PATH)) {
     await run(["bun", "run", join(DATA_DIR, "build-bible-db.ts")])
   }
@@ -104,8 +81,8 @@ async function main() {
   // search without them. Users opt in locally with
   // `bun run setup:all --with-embedding`.
 
-  // ── Phase 4: Export verses to JSON ─────────────────────────────
-  console.log("\n━━━ Phase 4/4: Export verses to JSON ━━━")
+  // ── Phase 3: Export verses to JSON ─────────────────────────────
+  console.log("\n━━━ Phase 3/3: Export verses to JSON ━━━")
   if (!shouldSkip("verses JSON", VERSES_JSON)) {
     if (!existsSync(DB_PATH)) {
       console.error(
