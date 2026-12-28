@@ -52,7 +52,7 @@ interface BibleState {
 
 export const useBibleStore = create<BibleState>((set) => ({
   translations: [],
-  activeTranslationId: 1, // KJV default
+  activeTranslationId: 1, // first in the database: BSB
   books: [],
   searchResults: [],
   semanticResults: [],

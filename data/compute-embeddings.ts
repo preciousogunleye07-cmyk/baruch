@@ -32,10 +32,10 @@ async function main() {
 
   const db = new Database(DB_PATH, { readonly: true })
 
-  // Get all KJV verses (translation_id = 1)
+  // Get all KJV verses (used only by the optional AI search)
   const verses = db
     .query(
-      "SELECT id, book_name, chapter, verse, text FROM verses WHERE translation_id = 1 ORDER BY id"
+      "SELECT id, book_name, chapter, verse, text FROM verses WHERE translation_id = (SELECT id FROM translations WHERE abbreviation = 'KJV') ORDER BY id"
     )
     .all() as Array<{
     id: number
