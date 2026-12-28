@@ -56,10 +56,12 @@ jobs:
       # Build the speech engine for ordinary processors. Otherwise it is tuned
       # to the build machine and can crash on older laptops.
       GGML_NATIVE: "OFF"
-      # Only Visual Studio reads these. Without them the Rust cmake crate drops
-      # the optimiser there, and listening runs ten times too slowly.
-      CMAKE_C_FLAGS_RELEASE: ${{ matrix.os == 'windows-latest' && '/MD /O2 /Ob2 /DNDEBUG' || '-O3 -DNDEBUG' }}
-      CMAKE_CXX_FLAGS_RELEASE: ${{ matrix.os == 'windows-latest' && '/MD /O2 /Ob2 /DNDEBUG' || '-O3 -DNDEBUG' }}
+      # Windows: without these the Rust cmake crate drops the optimiser, and
+      # listening runs ten times too slowly.
+      # Mac: the two -U flags keep the speech engine off Apple's newer maths
+      # library, which macOS 11 to 13.2 lack. Using it there closes the app.
+      CMAKE_C_FLAGS_RELEASE: ${{ matrix.os == 'windows-latest' && '/MD /O2 /Ob2 /DNDEBUG' || '-O3 -DNDEBUG -UACCELERATE_NEW_LAPACK -UACCELERATE_LAPACK_ILP64' }}
+      CMAKE_CXX_FLAGS_RELEASE: ${{ matrix.os == 'windows-latest' && '/MD /O2 /Ob2 /DNDEBUG' || '-O3 -DNDEBUG -UACCELERATE_NEW_LAPACK -UACCELERATE_LAPACK_ILP64' }}
 
     steps:
       - name: Checkout repository
@@ -114,7 +116,7 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           # Change this when a native build flag changes: the cache ignores them.
-          prefix-key: v3-portable
+          prefix-key: v4-portable
           workspaces: |
             ./src-tauri
 
@@ -277,6 +279,12 @@ jobs:
             [[ "$MIN" == 11.* ]] || { echo "::error::Needs macOS $MIN"; exit 1; }
             otool -L "$APP"
             codesign --verify --deep "$DIR/bundle/macos/Baruch.app"
+            if [[ "${{ matrix.target }}" == x86_64-apple-darwin ]]; then
+              # This machine has a newer macOS, so running the app here cannot
+              # show that it calls something Big Sur lacks.
+              NEW=$(nm -u "$APP" | awk 'NF {print $NF}' | sort -u | grep -vxF -f scripts/macos/big-sur-functions.txt || true)
+              [[ -z "$NEW" ]] || { echo "::error::Not known to exist on macOS 11:" $NEW; exit 1; }
+            fi
           elif [[ "$RUNNER_OS" == "Windows" ]]; then
             APP="$DIR/Baruch.exe"
           else
