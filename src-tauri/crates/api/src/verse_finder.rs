@@ -68,9 +68,12 @@ impl VerseFinder {
     pub async fn find(&self, earlier: &str, newest: &str, on_screen: &str) -> Result<Vec<FoundVerse>, FinderError> {
         let fail = |message: &str, permanent| FinderError { message: message.into(), permanent };
         let prompt: Prompt = serde_json::from_str(PROMPT).map_err(|e| fail(&e.to_string(), true))?;
-        let on_screen = if on_screen.is_empty() { "None" } else { on_screen };
+        let or_none = |text: &str| if text.trim().is_empty() { "(none)".to_string() } else { text.trim().to_string() };
         let user = format!(
-            "CURRENT_REFERENCE_ON_SCREEN: {on_screen}\nOLDER_CONTEXT: {earlier}\nNEWEST_WORDS_TO_JUDGE: {newest}"
+            "CURRENT REFERENCE ON SCREEN: {}\nRECENT TRANSCRIPT (older context only — do not match passages the preacher already moved on from): {}\nNEWEST WORDS (judge ONLY these words): {}",
+            or_none(on_screen),
+            or_none(earlier),
+            newest.trim()
         );
         let body = serde_json::json!({
             "systemInstruction": { "parts": [{ "text": prompt.system }] },
@@ -82,18 +85,27 @@ impl VerseFinder {
                 "thinkingConfig": { "thinkingLevel": "minimal" }
             }
         });
-        let response = self
-            .http
-            .post(format!("{}/{}:generateContent", self.base, prompt.model))
-            // In a header, never the address, so the key stays out of logs.
-            .header("x-goog-api-key", &self.key)
-            .json(&body)
-            .timeout(Duration::from_secs(12))
-            .send()
-            .await
-            .map_err(|_| fail("Could not reach Gemini. Check the internet connection.", false))?;
-        let status = response.status().as_u16();
-        let answer: serde_json::Value = response.json().await.unwrap_or_default();
+        let mut again = true;
+        let (status, answer) = loop {
+            let response = self
+                .http
+                .post(format!("{}/{}:generateContent", self.base, prompt.model))
+                // In a header, never the address, so the key stays out of logs.
+                .header("x-goog-api-key", &self.key)
+                .json(&body)
+                .timeout(Duration::from_secs(12))
+                .send()
+                .await
+                .map_err(|_| fail("Could not reach Gemini. Check the internet connection.", false))?;
+            let status = response.status().as_u16();
+            // Busy moments usually pass at once, so one more try is worth it.
+            if again && matches!(status, 429 | 503) {
+                again = false;
+                tokio::time::sleep(Duration::from_millis(600)).await;
+                continue;
+            }
+            break (status, response.json::<serde_json::Value>().await.unwrap_or_default());
+        };
         let detail = answer["error"]["message"].as_str().unwrap_or_default();
         match status {
             200..=299 => {}
@@ -175,17 +187,27 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     async fn ask(status: &str, body: &str) -> (Result<Vec<FoundVerse>, FinderError>, String) {
+        ask_each(&[(status, body)]).await
+    }
+
+    /// Answers each request in turn with the next of `replies`.
+    async fn ask_each(replies: &[(&str, &str)]) -> (Result<Vec<FoundVerse>, FinderError>, String) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}/models", listener.local_addr().unwrap());
-        let reply = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+        let replies: Vec<String> = replies
+            .iter()
+            .map(|(status, body)| format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len()))
+            .collect();
         let server = tokio::spawn(async move {
-            let (mut s, _) = listener.accept().await.unwrap();
             let mut got = Vec::new();
-            let mut chunk = [0; 8192];
-            while let Ok(Ok(n @ 1..)) = tokio::time::timeout(Duration::from_millis(200), s.read(&mut chunk)).await {
-                got.extend_from_slice(&chunk[..n]);
+            for reply in replies {
+                let (mut s, _) = listener.accept().await.unwrap();
+                let mut chunk = [0; 8192];
+                while let Ok(Ok(n @ 1..)) = tokio::time::timeout(Duration::from_millis(200), s.read(&mut chunk)).await {
+                    got.extend_from_slice(&chunk[..n]);
+                }
+                s.write_all(reply.as_bytes()).await.unwrap();
             }
-            s.write_all(reply.as_bytes()).await.unwrap();
             String::from_utf8_lossy(&got).into_owned()
         });
         let finder = VerseFinder { base, ..VerseFinder::new("secret").unwrap() };
@@ -210,7 +232,14 @@ mod tests {
     async fn a_bad_key_is_permanent_and_a_limit_is_not() {
         let bad = ask("400 Bad Request", r#"{"error":{"message":"API key not valid."}}"#).await.0.unwrap_err();
         assert!(bad.permanent);
-        assert!(!ask("429 Too Many Requests", "{}").await.0.unwrap_err().permanent);
+        let full = ("429 Too Many Requests", "{}");
+        assert!(!ask_each(&[full, full]).await.0.unwrap_err().permanent);
+    }
+
+    #[tokio::test]
+    async fn a_busy_moment_gets_one_more_try() {
+        let found = ask_each(&[("503 Service Unavailable", "{}"), ("200 OK", "{}")]).await.0;
+        assert!(found.unwrap().is_empty());
     }
 
     #[test]
