@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core"
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { LevelMeter } from "@/components/ui/level-meter"
 import { Button } from "@/components/ui/button"
@@ -145,6 +146,27 @@ export function TranscriptPanel() {
       queue.setActive(index)
     }
   })
+
+  // "Next verse" and "previous verse". One at a time, so each step starts
+  // from the verse the one before it reached.
+  const stepping = useRef(Promise.resolve())
+  useTauriEvent<number>("voice_step", (by) => {
+    if (!useBroadcastStore.getState().autoLive) return
+    stepping.current = stepping.current.then(() =>
+      bibleActions.stepVerse(by > 0 ? "next" : "prev", { present: true })
+    )
+  })
+
+  // Keep listening in step with the screen, whoever changed the verse.
+  const onScreen = useBroadcastStore((s) => s.liveSourceVerse)
+  useEffect(() => {
+    if (!onScreen || !isTranscribing) return
+    void invoke("follow_verse", {
+      book: onScreen.book_number,
+      chapter: onScreen.chapter,
+      verse: onScreen.verse,
+    }).catch(() => {})
+  }, [onScreen, isTranscribing])
 
   // Reading mode navigation: auto-navigate book panel when reading mode
   // advances to a new verse (chapter commands, verse commands, text matching).

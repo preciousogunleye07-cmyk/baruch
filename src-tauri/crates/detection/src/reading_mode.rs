@@ -149,6 +149,24 @@ impl ReadingMode {
         self.accumulated_text.clear();
     }
 
+    /// Move to the verse now on screen, however it got there. Returns false
+    /// when another chapter has to be loaded with [`ReadingMode::start`].
+    pub fn follow(&mut self, book_number: i32, chapter: i32, verse: i32) -> bool {
+        if (self.book_number, self.chapter) != (book_number, chapter) {
+            return false;
+        }
+        let Some(index) = self.verses.iter().position(|v| v.verse_number == verse) else {
+            return false;
+        };
+        if index != self.current_index || !self.active {
+            self.accumulated_text.clear();
+        }
+        self.current_index = index;
+        self.active = true;
+        self.last_match_time = Instant::now();
+        true
+    }
+
     /// Check if reading mode is currently active.
     pub fn is_active(&self) -> bool {
         self.active
@@ -191,13 +209,6 @@ impl ReadingMode {
         } else {
             None
         }
-    }
-
-    /// Set the bare number context (for chapter-only detections).
-    /// Call this when a "book chapter" pattern is detected without a verse number.
-    pub fn set_expecting_chapter(&mut self) {
-        self.bare_number_context = BareNumberContext::ExpectingChapter;
-        log::info!("[READING] Context set to ExpectingChapter");
     }
 
     /// Fully deactivate reading mode and clear all loaded verses.
@@ -286,7 +297,7 @@ impl ReadingMode {
         }
 
         // "next chapter"
-        if trimmed == "next chapter" || trimmed == "next chapter." {
+        if trimmed.contains("next chapter") {
             let new_chapter = self.chapter + 1;
             log::info!("[READING] 'Next chapter' command detected → chapter {new_chapter}");
             return Some(ChapterChange {
@@ -298,7 +309,7 @@ impl ReadingMode {
         }
 
         // "previous chapter"
-        if trimmed == "previous chapter" || trimmed == "previous chapter." {
+        if trimmed.contains("previous chapter") {
             if self.chapter > 1 {
                 let new_chapter = self.chapter - 1;
                 log::info!("[READING] 'Previous chapter' command detected → chapter {new_chapter}");
@@ -440,8 +451,6 @@ impl ReadingMode {
 
     /// Check if the transcript contains a verse navigation command:
     /// - "verse three", "verse 4" → jump to that verse
-    /// - "next" / "next verse" → advance by 1
-    /// - "previous verse" / "go back" / go back by 1
     /// - Bare numbers when context is ExpectingVerse
     fn check_verse_number_reference(&mut self, text: &str) -> Option<ReadingAdvance> {
         let lower = text.to_lowercase();
@@ -463,28 +472,6 @@ impl ReadingMode {
                     return None;
                 }
             }
-        }
-
-        // Check for "next" / "next verse" command
-        if trimmed == "next" || trimmed == "next." || trimmed == "next verse"
-            || trimmed == "next verse." {
-            let next_idx = self.current_index + 1;
-            if next_idx < self.verses.len() {
-                log::info!("[READING] 'Next' command detected");
-                return self.advance_to(next_idx);
-            }
-            return None;
-        }
-
-        // Check for "previous" / "go back" command
-        if trimmed == "previous verse" || trimmed == "previous verse."
-            || trimmed == "go back" || trimmed == "go back." {
-            if self.current_index > 0 {
-                let prev_idx = self.current_index - 1;
-                log::info!("[READING] 'Previous' command detected");
-                return self.advance_to(prev_idx);
-            }
-            return None;
         }
 
         // Strip Deepgram stutters: "verse verse four" → "verse four"

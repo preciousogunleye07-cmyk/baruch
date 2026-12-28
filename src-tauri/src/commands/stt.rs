@@ -353,6 +353,7 @@ pub async fn start_transcription(
     let det_app = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut last_partial = String::new();
+        let mut utterance = rhema_detection::Utterance::default();
         while let Some((transcript, is_final)) = detect_rx.recv().await {
             if is_final {
                 last_partial.clear();
@@ -363,26 +364,31 @@ pub async fn start_transcription(
                 last_partial = transcript.clone();
             }
             let app_clone = det_app.clone();
-            let _ = tokio::task::spawn_blocking(move || {
+            utterance = tokio::task::spawn_blocking(move || {
                 log::info!(
                     "[LAT] worker start t={} final={is_final} {:?}",
                     epoch_ms(),
                     truncate_safe(&transcript, 40)
                 );
-                let direct_found = run_direct_detection(&app_clone, &transcript);
-                if !is_final {
-                    return;
+                let named = run_direct_detection(&app_clone, &transcript, is_final, &mut utterance);
+                let steps = utterance.new_steps(&transcript, is_final, named == Named::New);
+                for by in &steps {
+                    log::info!("[VOICE] step {by}");
+                    let _ = app_clone.emit("voice_step", by);
                 }
-                check_reading_mode(&app_clone, &transcript, direct_found);
-                if direct_found {
-                    log::info!("[DET-SEMANTIC] Skipped — utterance is a spoken reference");
-                } else if only_directions(&transcript) {
-                    log::info!("[DET-SEMANTIC] Skipped — nothing quoted, only directions");
-                } else {
+                open_chapter_soon(&app_clone, &transcript);
+                if !is_final {
+                    return utterance;
+                }
+                if named != Named::Nothing || !steps.is_empty() {
+                    log::info!("[DET-SEMANTIC] Skipped — utterance is a spoken reference or command");
+                } else if !check_reading_mode(&app_clone, &transcript) && !only_directions(&transcript) {
                     run_semantic_detection(&app_clone, &transcript);
                 }
+                rhema_detection::Utterance::default()
             })
-            .await;
+            .await
+            .unwrap_or_default();
         }
     });
 
@@ -498,12 +504,112 @@ pub async fn start_transcription(
     Ok(())
 }
 
+/// Whether an utterance names a verse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Named {
+    Nothing,
+    /// Only verses already shown from this same sentence.
+    Again,
+    New,
+}
+
+/// Point reading mode at the verse on screen, loading its chapter if needed.
+fn follow(app: &AppHandle, book: i32, chapter: i32, verse: i32) {
+    let reading: State<'_, Mutex<rhema_detection::ReadingMode>> = app.state();
+    if reading.lock().is_ok_and(|mut rm| rm.follow(book, chapter, verse)) {
+        return;
+    }
+    let managed: State<'_, Mutex<AppState>> = app.state();
+    let verses = {
+        let Ok(state) = managed.lock() else { return };
+        state
+            .bible_db
+            .as_ref()
+            .and_then(|db| db.get_chapter(state.active_translation_id, book, chapter).ok())
+            .unwrap_or_default()
+    };
+    let Some(name) = verses.first().map(|v| v.book_name.clone()) else { return };
+    let verses = verses.into_iter().map(|v| (v.verse, v.text)).collect();
+    if let Ok(mut rm) = reading.lock() {
+        rm.start(book, &name, chapter, verse, verses);
+    };
+}
+
+/// The interface tells listening which verse is on screen, so "verse 5" and
+/// reading along carry on from a verse the operator chose by hand.
+#[tauri::command]
+pub async fn follow_verse(app: AppHandle, book: i32, chapter: i32, verse: i32) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || follow(&app, book, chapter, verse)).await.map_err(|e| e.to_string())
+}
+
+/// "Mark chapter 10" with no verse: give the speaker a moment to say one,
+/// then open the chapter at its first verse.
+fn open_chapter_soon(app: &AppHandle, transcript: &str) {
+    const PATIENCE: Duration = Duration::from_millis(2500);
+    static WAITING: Mutex<Option<(i32, i32)>> = Mutex::new(None);
+
+    let pending = |app: &AppHandle| {
+        let detector: State<'_, Mutex<rhema_detection::DirectDetector>> = app.state();
+        detector.lock().ok().and_then(|d| d.open_chapter().cloned())
+    };
+    let chapter = pending(app).map(|r| (r.book_number, r.chapter));
+    {
+        let Ok(mut waiting) = WAITING.lock() else { return };
+        if *waiting == chapter {
+            return;
+        }
+        // "Mark 10 people" is not a chapter, so the word itself must be said.
+        *waiting = chapter.filter(|_| transcript.to_lowercase().contains("chapter"));
+        if waiting.is_none() {
+            return;
+        }
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(PATIENCE).await;
+        let _ = tokio::task::spawn_blocking(move || {
+            let Some(mut verse_ref) = pending(&app).filter(|r| Some((r.book_number, r.chapter)) == chapter) else {
+                return;
+            };
+            verse_ref.verse_start = 1;
+            verse_ref.verse_end = None;
+            let merged = rhema_detection::MergedDetection {
+                detection: rhema_detection::Detection {
+                    verse_ref,
+                    verse_id: None,
+                    confidence: 0.9,
+                    source: rhema_detection::DetectionSource::DirectReference,
+                    transcript_snippet: String::new(),
+                    detected_at: u64::try_from(epoch_ms()).unwrap_or(u64::MAX),
+                    is_chapter_only: false,
+                },
+                auto_queued: true,
+            };
+            let managed: State<'_, Mutex<AppState>> = app.state();
+            let result = {
+                let Ok(state) = managed.lock() else { return };
+                super::detection::to_result(&state, &merged)
+            };
+            if !result.verse_text.is_empty() {
+                follow(&app, result.book_number, result.chapter, 1);
+                let _ = app.emit("verse_detections", vec![result]);
+            }
+        })
+        .await;
+    });
+}
+
 /// Run direct (regex/pattern) detection only. Instant, no ONNX.
 /// Uses SEPARATE Mutex<DirectDetector> and Mutex<DetectionMerger> so it
 /// never blocks on the semantic worker, and cooldown state persists across calls.
 /// Returns true if high-confidence results were found (>= 0.90).
 #[expect(clippy::similar_names, reason = "merger and merged are naturally named")]
-fn run_direct_detection(app: &AppHandle, transcript: &str) -> bool {
+fn run_direct_detection(
+    app: &AppHandle,
+    transcript: &str,
+    is_final: bool,
+    utterance: &mut rhema_detection::Utterance,
+) -> Named {
     use rhema_detection::{DirectDetector, DetectionMerger};
 
     let t0 = std::time::Instant::now();
@@ -512,18 +618,22 @@ fn run_direct_detection(app: &AppHandle, transcript: &str) -> bool {
         Ok(d) => d,
         Err(e) => {
             log::error!("Failed to lock DirectDetector: {e}");
-            return false;
+            return Named::Nothing;
         }
     };
     let direct_results = detector.detect(transcript);
     drop(detector); // Release immediately
 
     if direct_results.is_empty() {
-        return false;
+        return Named::Nothing;
     }
 
     // Check if any result has high confidence before merging
     let has_high_confidence = direct_results.iter().any(|d| d.confidence >= 0.90);
+    let direct_results = utterance.new_refs(direct_results, is_final);
+    if direct_results.is_empty() {
+        return Named::Again;
+    }
 
     // Merge using the managed merger (persists cooldown state across calls,
     // preventing duplicate emissions when running on both partials and finals)
@@ -532,13 +642,13 @@ fn run_direct_detection(app: &AppHandle, transcript: &str) -> bool {
         Ok(m) => m,
         Err(e) => {
             log::error!("Failed to lock DetectionMerger: {e}");
-            return false;
+            return Named::Nothing;
         }
     };
     let merged = merger.merge(direct_results, vec![]);
     drop(merger);
     if merged.is_empty() {
-        return false;
+        return Named::Nothing;
     }
 
     // Resolve verse info from DB (needs AppState, but only briefly for DB lookup).
@@ -550,7 +660,7 @@ fn run_direct_detection(app: &AppHandle, transcript: &str) -> bool {
         Ok(s) => s,
         Err(e) => {
             log::error!("[DET-DIRECT] Failed to lock AppState for verse resolution: {e}");
-            return false;
+            return Named::Nothing;
         }
     };
     let mut results: Vec<super::detection::DetectionResult> = merged
@@ -580,7 +690,7 @@ fn run_direct_detection(app: &AppHandle, transcript: &str) -> bool {
     }
     drop(app_state);
     if results.is_empty() {
-        return false;
+        return Named::Nothing;
     }
     log::info!(
         "[LAT] emit verse_detections t={} src=direct n={} first={:?}",
@@ -590,7 +700,13 @@ fn run_direct_detection(app: &AppHandle, transcript: &str) -> bool {
     );
     let _ = app.emit("verse_detections", &results);
     log::info!("[DET-DIRECT] Detection took {:?} for {:?}", t0.elapsed(), truncate_safe(transcript, 50));
-    has_high_confidence
+    if !has_high_confidence {
+        return Named::Nothing;
+    }
+    if let Some(r) = results.first() {
+        follow(app, r.book_number, r.chapter, r.verse);
+    }
+    Named::New
 }
 
 /// Run FTS5-only detection. ONNX/vector pipeline is skipped for speed.
@@ -710,105 +826,10 @@ fn run_semantic_detection(app: &AppHandle, transcript: &str) {
 }
 
 /// Check reading mode: if active, test transcript against expected verse.
-/// If direct detection just found a new verse, start/restart reading mode.
 /// Returns `true` when reading mode handled the transcript (suppresses semantic).
 #[expect(clippy::too_many_lines, reason = "sequential state-machine logic is clearer in one flow")]
-fn check_reading_mode(app: &AppHandle, transcript: &str, direct_found: bool) -> bool {
+fn check_reading_mode(app: &AppHandle, transcript: &str) -> bool {
     use rhema_detection::ReadingMode;
-
-    // If direct detection found a verse, consider starting/restarting reading mode.
-    // BUT: if reading mode is already active on a book/chapter, do NOT restart
-    // on a different book — false positives from bare numbers (e.g., "verse 5"
-    // getting matched as "Job 3:5") would hijack the reading session.
-    if direct_found {
-        let verse_info = {
-            let detector_state: State<'_, Mutex<rhema_detection::DirectDetector>> = app.state();
-            let Ok(detector) = detector_state.lock() else { return false };
-            detector.recent_detections().front().cloned()
-        };
-
-        if let Some(recent) = verse_info {
-            // Get the confidence of the detection to distinguish explicit refs from false positives
-            let detection_confidence = {
-                let detector_state: State<'_, Mutex<rhema_detection::DirectDetector>> = app.state();
-                detector_state.lock().ok()
-                    .and_then(|d| d.recent_detections().front().map(|_| 0.95)) // Direct detections are always high confidence
-                    .unwrap_or(0.0)
-            };
-
-            let should_start = {
-                let rm_managed: &Mutex<ReadingMode> = app.state::<Mutex<ReadingMode>>().inner();
-                match rm_managed.lock() {
-                    Ok(rm) => {
-                        if !rm.is_active() && !rm.has_verses() {
-                            true // Not active, no verses loaded — start fresh
-                        } else if !rm.is_active() && rm.has_verses() {
-                            // Paused — restart on any new explicit reference
-                            true
-                        } else if rm.current_book() == recent.book_number
-                            && rm.current_chapter() == recent.chapter {
-                            false // Same book+chapter — already tracking this
-                        } else if rm.current_book() != recent.book_number
-                            && detection_confidence >= 0.90 {
-                            // Different book with high confidence — explicit new reference
-                            // (e.g., "John 1:1" after reading Exodus). Restart.
-                            true
-                        } else if rm.current_book() == recent.book_number {
-                            // Same book, different chapter — natural progression
-                            true
-                        } else {
-                            // Different book, low confidence — likely false positive
-                            false
-                        }
-                    }
-                    Err(_) => false,
-                }
-            };
-
-            if should_start {
-                let chapter_data = {
-                    let t_db = std::time::Instant::now();
-                    let app_managed: State<'_, Mutex<crate::state::AppState>> = app.state();
-                    // Blocking lock is OK — we're inside spawn_blocking, not on the async runtime.
-                    let Ok(app_state) = app_managed.lock() else {
-                        log::error!("[READING] AppState lock poisoned");
-                        return false;
-                    };
-                    let result = match &app_state.bible_db {
-                        Some(db) => db.get_chapter(app_state.active_translation_id, recent.book_number, recent.chapter).ok(),
-                        None => None,
-                    };
-                    log::info!("[READING] get_chapter took {:?}", t_db.elapsed());
-                    result
-                };
-
-                if let Some(chapter_verses) = chapter_data {
-                    let verses: Vec<(i32, String)> = chapter_verses
-                        .into_iter()
-                        .map(|v| (v.verse, v.text))
-                        .collect();
-
-                    let rm_managed: &Mutex<ReadingMode> = app.state::<Mutex<ReadingMode>>().inner();
-                    if let Ok(mut rm) = rm_managed.lock() {
-                        rm.start(
-                            recent.book_number,
-                            &recent.book_name,
-                            recent.chapter,
-                            recent.verse_start,
-                            verses,
-                        );
-
-                        // Check if transcript contains "chapter" keyword - if so, expect chapter number next
-                        // This handles "Genesis chapter" → pause → "5" → go to chapter 5
-                        let lower = transcript.to_lowercase();
-                        if lower.contains("chapter") && !lower.contains("next") && !lower.contains("previous") {
-                            rm.set_expecting_chapter();
-                        }
-                    }
-                }
-            }
-        }
-    }
 
     let rm_managed: &Mutex<ReadingMode> = app.state::<Mutex<ReadingMode>>().inner();
 

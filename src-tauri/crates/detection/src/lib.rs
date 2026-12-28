@@ -24,6 +24,7 @@ pub mod merger;
 pub mod pipeline;
 pub mod sentence_buffer;
 pub mod reading_mode;
+pub mod voice_steps;
 
 pub use types::*;
 pub use error::*;
@@ -32,6 +33,7 @@ pub use semantic::detector::SemanticDetector;
 pub use merger::{DetectionMerger, MergedDetection};
 pub use pipeline::DetectionPipeline;
 pub use sentence_buffer::SentenceBuffer;
+pub use voice_steps::Utterance;
 pub use reading_mode::{ReadingMode, ReadingAdvance, ChapterChange};
 
 #[cfg(feature = "onnx")]

@@ -138,6 +138,7 @@ pub fn run() {
             commands::stt::list_whisper_models,
             commands::stt::download_whisper_model,
             commands::stt::use_whisper_model,
+            commands::stt::follow_verse,
             commands::stt::check_cloud_key,
             commands::broadcast::list_monitors,
             commands::broadcast::ensure_broadcast_window,

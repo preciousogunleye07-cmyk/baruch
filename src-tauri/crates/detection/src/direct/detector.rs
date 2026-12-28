@@ -466,9 +466,9 @@ struct IncompleteRef {
 /// is detected (e.g., "Genesis 3"), it's held for up to 5 seconds waiting
 /// for a verse completion (e.g., "verse 16"). If no completion arrives,
 /// the chapter-only reference is emitted defaulting to verse 1.
-/// Phrases that indicate the user wants to go back to a previous verse.
+/// Phrases that ask for the verse mentioned last. "Previous verse" is not one:
+/// it means the verse before this one, see `voice_steps`.
 const PREVIOUS_VERSE_PHRASES: &[&str] = &[
-    "previous verse",
     "last verse",
     "that verse again",
     "go back to that verse",
@@ -494,6 +494,11 @@ impl DirectDetector {
             incomplete: None,
             recent_detections: VecDeque::with_capacity(5),
         }
+    }
+
+    /// A chapter named with no verse yet, such as "Mark chapter 10".
+    pub fn open_chapter(&self) -> Option<&VerseRef> {
+        self.incomplete.as_ref().filter(|i| !i.chapter_is_default).map(|i| &i.verse_ref)
     }
 
     /// Recent detections for context tracking.
