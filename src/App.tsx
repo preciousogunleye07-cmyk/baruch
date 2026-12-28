@@ -20,6 +20,7 @@ export function App() {
       <Toaster
         position="bottom-right"
         toastOptions={{
+          descriptionClassName: "text-muted-foreground!",
           style: {
             background: "var(--popover)",
             color: "var(--popover-foreground)",
