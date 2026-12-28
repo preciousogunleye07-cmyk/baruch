@@ -56,6 +56,10 @@ jobs:
       # Build the speech engine for ordinary processors. Otherwise it is tuned
       # to the build machine and can crash on older laptops.
       GGML_NATIVE: "OFF"
+      # Only Visual Studio reads these. Without them the Rust cmake crate drops
+      # the optimiser there, and listening runs ten times too slowly.
+      CMAKE_C_FLAGS_RELEASE: ${{ matrix.os == 'windows-latest' && '/MD /O2 /Ob2 /DNDEBUG' || '-O3 -DNDEBUG' }}
+      CMAKE_CXX_FLAGS_RELEASE: ${{ matrix.os == 'windows-latest' && '/MD /O2 /Ob2 /DNDEBUG' || '-O3 -DNDEBUG' }}
 
     steps:
       - name: Checkout repository
@@ -110,7 +114,7 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           # Change this when a native build flag changes: the cache ignores them.
-          prefix-key: v2-portable
+          prefix-key: v3-portable
           workspaces: |
             ./src-tauri
 
