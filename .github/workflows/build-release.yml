@@ -291,6 +291,8 @@ jobs:
 
   release:
     name: Create GitHub Release
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     needs: build
     # Assemble a release from whatever platforms did build. `needs: build` alone
     # skipped this job whenever one matrix leg failed or timed out, so a single
@@ -502,44 +504,10 @@ jobs:
 
           echo "Release notes synced for v${{ steps.version.outputs.version }}."
 
-      # The private repository's files cannot be downloaded by testers, so copy
-      # each platform's newest installer to a branch that Vercel serves.
-      - name: Check out the download page
-        uses: actions/checkout@v5
-        with:
-          path: source
-
-      - name: Update the download branch
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          mkdir fresh
-          gh release download "v$VERSION" --repo "$GITHUB_REPOSITORY" --dir fresh \
-            --pattern 'Baruch-windows-x64-setup.exe' --pattern 'Baruch-macos-*.dmg' \
-            --pattern 'Baruch-linux-x86_64.AppImage'
-          cd source
-          git fetch --depth 1 origin downloads && git worktree add ../site FETCH_HEAD --detach \
-            || git worktree add ../site --detach
-          cd ../site
-          git checkout --orphan next
-          [ -f versions.json ] || git rm -rfq .
-          mkdir -p files
-          [ -f versions.json ] || echo '{}' > versions.json
-          cp ../source/download-site/* .
-          add() {
-            [ -f "../fresh/$2" ] || return 0
-            cp "../fresh/$2" files/
-            mb=$(( ($(stat -c %s "files/$2") + 524288) / 1048576 ))
-            jq --arg k "$1" --arg f "$2" --arg v "$VERSION" --argjson mb "$mb" \
-              '.[$k]={file:$f,version:$v,mb:$mb}' versions.json > v && mv v versions.json
-          }
-          add windows Baruch-windows-x64-setup.exe
-          add macIntel Baruch-macos-intel.dmg
-          add macArm Baruch-macos-arm64.dmg
-          add linux Baruch-linux-x86_64.AppImage
-          cat versions.json
-          git add -A
-          git -c user.name="github-actions" -c user.email="github-actions@users.noreply.github.com" \
-            commit -qm "Baruch $VERSION downloads"
-          git push -f origin HEAD:refs/heads/downloads
+  downloads:
+    name: Update the download page
+    needs: release
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
+    uses: ./.github/workflows/publish-downloads.yml
+    with:
+      version: ${{ needs.release.outputs.version }}

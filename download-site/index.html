@@ -30,7 +30,7 @@ section{padding:44px 0 4px}.list{border-top:1px solid var(--line)}.row{display:f
 <footer class="soft">Bible text: Berean Standard Bible, King James Version and American Standard Version. Based on <a href="https://github.com/openbezal/rhema">Rhema by OpenBezal</a>, MIT licence.</footer></main>
 <script>
 (function(){
-  var kinds=[['windows','Windows','Windows 10 or 11, 64-bit'],['macIntel','Mac with Intel','macOS 11 Big Sur or newer'],['macArm','Mac with Apple Silicon','M1 or newer, macOS 11 or newer'],['linux','Linux','64-bit AppImage']];
+  var kinds=[['windows','Windows','Windows 10 or 11, 64-bit'],['macIntel','Mac with Intel','macOS 11 Big Sur or newer'],['macArm','Mac with Apple Silicon','M1 or newer, macOS 11 or newer'],['linux','Linux','Ubuntu, Debian or Mint, 64-bit (.deb)']];
   var ua=navigator.userAgent,mine=/Windows/.test(ua)?'windows':/Mac/.test(ua)&&!/iPhone|iPad/.test(ua)?'mac':/Linux/.test(ua)&&!/Android/.test(ua)?'linux':'';
   kinds.sort(function(a,b){return (b[0].indexOf(mine)===0&&mine?1:0)-(a[0].indexOf(mine)===0&&mine?1:0)});
   var list=document.getElementById('list');
