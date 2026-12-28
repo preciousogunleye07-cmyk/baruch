@@ -2,10 +2,11 @@ import path from "path"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import { defineConfig } from "vite"
+import { olderWebkitCss } from "./scripts/older-webkit-css"
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), olderWebkitCss()],
   server: {
     port: 3000,
     strictPort: true,
@@ -26,6 +27,9 @@ export default defineConfig({
   },
   build: {
     outDir: "build",
+    // macOS 11, the oldest system Baruch supports. See public/boot.js.
+    target: "safari14",
+    cssTarget: "safari16.4", // olderWebkitCss() takes it down from there
     rollupOptions: {
       input: {
         main: path.resolve(__dirname, "index.html"),

@@ -165,3 +165,25 @@
 #react-joyride-portal .react-joyride__spotlight {
   transition: left 0.3s ease, top 0.3s ease, width 0.3s ease, height 0.3s ease;
 }
+/* macOS 11 has no aspect-ratio and no dynamic viewport units. */
+@supports not (aspect-ratio: 1 / 1) {
+  div.aspect-video::before {
+    content: "";
+    float: left;
+    padding-top: 56.25%;
+  }
+  div.aspect-video::after {
+    content: "";
+    display: table;
+    clear: both;
+  }
+}
+
+@supports not (height: 1svh) {
+  .min-h-svh {
+    min-height: 100vh;
+  }
+  .h-svh {
+    height: 100vh;
+  }
+}
