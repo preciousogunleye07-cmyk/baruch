@@ -50,6 +50,10 @@ jobs:
 
     runs-on: ${{ matrix.os }}
 
+    # Whole job, so native libraries compiled early also run on Big Sur.
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -126,8 +130,6 @@ jobs:
       - name: Build Tauri application
         uses: tauri-apps/tauri-action@v0
         env:
-          MACOSX_DEPLOYMENT_TARGET: "11.0"
-
           # Tauri build only — release creation happens in the release job.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
