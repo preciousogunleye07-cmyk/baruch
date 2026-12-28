@@ -11,6 +11,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { VerseFinderSection } from "@/components/settings/verse-finder-section"
 import { WhisperModels } from "@/components/settings/whisper-models"
 import { CLOUD_SERVICES, cloudKey, type CloudServiceId } from "@/lib/cloud-services"
 import { cn } from "@/lib/utils"
@@ -199,6 +200,8 @@ export function ListeningSection() {
           <KeyForm key={service} service={service} />
         </>
       )}
+
+      <VerseFinderSection />
     </div>
   )
 }

@@ -43,6 +43,14 @@ describe("pickAutoPresentTarget", () => {
     expect(target).toBeUndefined()
   })
 
+  it("takes a passage Gemini worked out only when it was sure", () => {
+    const pick = (auto_queued: boolean) =>
+      pickAutoPresentTarget([detection({ source: "ai", auto_queued })], nothingDismissed)
+
+    expect(pick(true)?.verse_ref).toBe("John 3:16")
+    expect(pick(false)).toBeUndefined()
+  })
+
   it("ignores chapter-only detections", () => {
     const target = pickAutoPresentTarget(
       [detection({ verse_ref: "Psalm 23", is_chapter_only: true, confidence: 1.0 })],

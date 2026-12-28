@@ -8,6 +8,9 @@ import type { DetectionResult } from "@/types"
  * batch order is emission order — in issue #152 a spurious match was emitted
  * ahead of the verse the preacher actually named, so the wrong one went on air.
  *
+ * A passage Gemini worked out from what was said counts only when it was
+ * sure (`auto_queued`); the rest wait in the list for the operator.
+ *
  * References the operator has dismissed are skipped (issue #149): a dismissed
  * detection that still auto-presents would make the dismiss cosmetic.
  */
@@ -18,7 +21,8 @@ export function pickAutoPresentTarget(
   return detections
     .filter(
       (d) =>
-        d.source === "direct" && !d.is_chapter_only && !isDismissed(d.verse_ref)
+        (d.source === "direct" || (d.source === "ai" && d.auto_queued)) &&
+        !d.is_chapter_only && !isDismissed(d.verse_ref)
     )
     .reduce<DetectionResult | undefined>(
       (best, d) => (best && best.confidence >= d.confidence ? best : d),

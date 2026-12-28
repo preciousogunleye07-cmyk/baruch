@@ -1,0 +1,231 @@
+//! Asks Gemini which Bible passage a preacher means when he does not name it.
+//!
+//! The prompt and the answer's shape live in `verse_finder.json`.
+
+use std::time::Duration;
+
+use serde::Deserialize;
+
+const ENDPOINT: &str = "https://generativelanguage.googleapis.com/v1beta/models";
+const PROMPT: &str = include_str!("verse_finder.json");
+
+#[derive(Deserialize)]
+struct Prompt {
+    model: String,
+    system: String,
+    schema: serde_json::Value,
+}
+
+/// A passage Gemini believes the preacher is referring to.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct FoundVerse {
+    pub book_number: i32,
+    #[serde(default)]
+    pub book: String,
+    pub chapter: i32,
+    pub verse_start: i32,
+    pub kind: String,
+    pub confidence: f64,
+    #[serde(default)]
+    pub heard: String,
+}
+
+impl FoundVerse {
+    /// Sure enough to go on screen without the operator.
+    pub fn is_certain(&self) -> bool {
+        self.confidence >= 0.9
+    }
+}
+
+/// Why asking failed, in words for the operator.
+#[derive(Debug)]
+pub struct FinderError {
+    pub message: String,
+    /// The key is wrong, so asking again cannot work.
+    pub permanent: bool,
+}
+
+#[derive(Clone)]
+pub struct VerseFinder {
+    key: String,
+    http: reqwest::Client,
+    base: String,
+}
+
+impl VerseFinder {
+    /// `None` when there is no key.
+    pub fn new(key: &str) -> Option<Self> {
+        let key = key.trim();
+        (!key.is_empty()).then(|| Self { key: key.into(), http: reqwest::Client::new(), base: ENDPOINT.into() })
+    }
+
+    /// Passages meant by `newest`, best first. `earlier` is only context, and
+    /// `on_screen` is never returned.
+    ///
+    /// # Errors
+    ///
+    /// Fails when Gemini cannot be reached or refuses the request.
+    pub async fn find(&self, earlier: &str, newest: &str, on_screen: &str) -> Result<Vec<FoundVerse>, FinderError> {
+        let fail = |message: &str, permanent| FinderError { message: message.into(), permanent };
+        let prompt: Prompt = serde_json::from_str(PROMPT).map_err(|e| fail(&e.to_string(), true))?;
+        let on_screen = if on_screen.is_empty() { "None" } else { on_screen };
+        let user = format!(
+            "CURRENT_REFERENCE_ON_SCREEN: {on_screen}\nOLDER_CONTEXT: {earlier}\nNEWEST_WORDS_TO_JUDGE: {newest}"
+        );
+        let body = serde_json::json!({
+            "systemInstruction": { "parts": [{ "text": prompt.system }] },
+            "contents": [{ "role": "user", "parts": [{ "text": user }] }],
+            "generationConfig": {
+                "temperature": 0,
+                "responseMimeType": "application/json",
+                "responseJsonSchema": prompt.schema,
+                "thinkingConfig": { "thinkingLevel": "minimal" }
+            }
+        });
+        let response = self
+            .http
+            .post(format!("{}/{}:generateContent", self.base, prompt.model))
+            // In a header, never the address, so the key stays out of logs.
+            .header("x-goog-api-key", &self.key)
+            .json(&body)
+            .timeout(Duration::from_secs(12))
+            .send()
+            .await
+            .map_err(|_| fail("Could not reach Gemini. Check the internet connection.", false))?;
+        let status = response.status().as_u16();
+        let answer: serde_json::Value = response.json().await.unwrap_or_default();
+        let detail = answer["error"]["message"].as_str().unwrap_or_default();
+        match status {
+            200..=299 => {}
+            401 | 403 => return Err(fail("Gemini refused this API key.", true)),
+            400 if detail.contains("API key") => return Err(fail("Gemini refused this API key.", true)),
+            429 => return Err(fail("This Gemini key has reached its limit for now.", false)),
+            _ => {
+                let detail: String = detail.chars().take(160).collect();
+                return Err(fail(format!("Gemini answered with error {status}. {detail}").trim(), false));
+            }
+        }
+        let text = answer["candidates"][0]["content"]["parts"]
+            .as_array()
+            .and_then(|p| p.iter().rev().find_map(|p| p["text"].as_str()))
+            .unwrap_or("{}");
+        #[derive(Deserialize)]
+        struct Answer {
+            #[serde(default)]
+            matches: Vec<FoundVerse>,
+        }
+        let mut found = serde_json::from_str::<Answer>(text).map(|a| a.matches).unwrap_or_default();
+        found.truncate(2);
+        Ok(found)
+    }
+}
+
+/// Collects speech and decides when it is worth asking.
+#[derive(Debug, Default)]
+pub struct Listener {
+    /// Finished sentences, as words.
+    said: Vec<String>,
+    /// The sentence being spoken now.
+    speaking: Vec<String>,
+    /// How many words had been heard at the last question.
+    asked: usize,
+    /// Words dropped from the front of `said`.
+    dropped: usize,
+}
+
+/// Fewer new words than this rarely identify a passage.
+const ENOUGH_WORDS: usize = 8;
+/// About a minute of preaching.
+const MEMORY: usize = 150;
+
+impl Listener {
+    pub fn hear(&mut self, text: &str, finished: bool) {
+        let words: Vec<String> = text.split_whitespace().map(ToString::to_string).collect();
+        if finished {
+            self.speaking.clear();
+            self.said.extend(words);
+            let extra = self.said.len().saturating_sub(MEMORY);
+            self.said.drain(..extra);
+            self.dropped += extra;
+        } else {
+            self.speaking = words;
+        }
+    }
+
+    /// `(earlier, newest)` once enough has been said since the last question.
+    pub fn question(&mut self) -> Option<(String, String)> {
+        let all: Vec<&str> = self.said.iter().chain(&self.speaking).map(String::as_str).collect();
+        let total = self.dropped + all.len();
+        // A sentence can shrink when its final wording arrives.
+        self.asked = self.asked.min(total);
+        if total - self.asked < ENOUGH_WORDS {
+            return None;
+        }
+        // Overlap a little: a quotation may start before the last question.
+        let from = self.asked.saturating_sub(self.dropped).saturating_sub(12).min(all.len());
+        let question = (all[..from].join(" "), all[from..].join(" "));
+        self.asked = total;
+        Some(question)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn ask(status: &str, body: &str) -> (Result<Vec<FoundVerse>, FinderError>, String) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}/models", listener.local_addr().unwrap());
+        let reply = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+        let server = tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut got = Vec::new();
+            let mut chunk = [0; 8192];
+            while let Ok(Ok(n @ 1..)) = tokio::time::timeout(Duration::from_millis(200), s.read(&mut chunk)).await {
+                got.extend_from_slice(&chunk[..n]);
+            }
+            s.write_all(reply.as_bytes()).await.unwrap();
+            String::from_utf8_lossy(&got).into_owned()
+        });
+        let finder = VerseFinder { base, ..VerseFinder::new("secret").unwrap() };
+        let answer = finder.find("good morning church", "the lord is my shepherd", "John 3:16").await;
+        (answer, server.await.unwrap())
+    }
+
+    #[tokio::test]
+    async fn reads_the_passage_and_keeps_the_key_out_of_the_address() {
+        let body = serde_json::json!({ "candidates": [{ "content": { "parts": [{ "text":
+            r#"{"matches":[{"book_number":19,"book":"Psalms","chapter":23,"verse_start":1,"verse_end":null,"kind":"quoted","confidence":0.97,"heard":"the lord is my shepherd"}]}"#
+        }] } }] });
+        let (answer, request) = ask("200 OK", &body.to_string()).await;
+        let found = answer.unwrap();
+        assert_eq!((found[0].book_number, found[0].chapter, found[0].verse_start), (19, 23, 1));
+        assert!(found[0].is_certain());
+        assert!(!request.lines().next().unwrap().contains("secret") && request.contains("x-goog-api-key: secret"));
+        assert!(request.contains("John 3:16") && request.contains("the lord is my shepherd"));
+    }
+
+    #[tokio::test]
+    async fn a_bad_key_is_permanent_and_a_limit_is_not() {
+        let bad = ask("400 Bad Request", r#"{"error":{"message":"API key not valid."}}"#).await.0.unwrap_err();
+        assert!(bad.permanent);
+        assert!(!ask("429 Too Many Requests", "{}").await.0.unwrap_err().permanent);
+    }
+
+    #[test]
+    fn asks_only_when_enough_is_new() {
+        let mut l = Listener::default();
+        l.hear("the lord is my", false);
+        assert!(l.question().is_none());
+        l.hear("the lord is my shepherd I shall not want", false);
+        assert_eq!(l.question().unwrap().1, "the lord is my shepherd I shall not want");
+        l.hear("the lord is my shepherd I shall not want", true);
+        assert!(l.question().is_none(), "the same words again are not new");
+        for _ in 0..60 {
+            l.hear("he makes me lie down in green pastures today", true);
+            assert!(l.question().is_some());
+        }
+        assert!(l.said.len() <= MEMORY);
+    }
+}

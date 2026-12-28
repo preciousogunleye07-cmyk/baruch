@@ -55,6 +55,7 @@ pub async fn start_transcription(
     provider: Option<String>,
     base_url: Option<String>,
     model: Option<String>,
+    gemini_key: Option<String>,
 ) -> Result<(), String> {
     // ── 1. Guard: already running? ──────────────────────────────────────
     let (stt_active, audio_active, audio_test_active) = {
@@ -372,6 +373,9 @@ pub async fn start_transcription(
                 );
                 let named = run_direct_detection(&app_clone, &transcript, is_final, &mut utterance);
                 let steps = utterance.new_steps(&transcript, is_final, named == Named::New);
+                if named == Named::New || !steps.is_empty() {
+                    crate::finder::preacher_commanded();
+                }
                 for by in &steps {
                     log::info!("[VOICE] step {by}");
                     let _ = app_clone.emit("voice_step", by);
@@ -392,6 +396,11 @@ pub async fn start_transcription(
         }
     });
 
+    let speech = crate::finder::Speech::default();
+    if let Some(finder) = rhema_api::VerseFinder::new(gemini_key.as_deref().unwrap_or_default()) {
+        crate::finder::start(app.clone(), finder, speech.clone(), evt_active.clone());
+    }
+
     let detect_sent_evt = detect_sent.clone();
     let detect_dropped_evt = detect_dropped.clone();
 
@@ -404,6 +413,9 @@ pub async fn start_transcription(
             match event {
                 TranscriptEvent::Partial { transcript, .. } => {
                     if !transcript.is_empty() {
+                        if let Ok(mut s) = speech.lock() {
+                            s.hear(&transcript, false);
+                        }
                         let t0 = std::time::Instant::now();
                         log::info!("[LAT] partial t={} {:?}", epoch_ms(), truncate_safe(&transcript, 60));
                         let _ = event_app.emit(
@@ -434,6 +446,9 @@ pub async fn start_transcription(
                     ..
                 } => {
                     if !transcript.is_empty() {
+                        if let Ok(mut s) = speech.lock() {
+                            s.hear(&transcript, true);
+                        }
                         let t0 = std::time::Instant::now();
                         log::info!("[LAT] final t={} {:?}", epoch_ms(), truncate_safe(&transcript, 60));
                         // Emit as permanent transcript segment IMMEDIATELY

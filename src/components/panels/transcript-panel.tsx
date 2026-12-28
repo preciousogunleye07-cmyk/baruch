@@ -104,7 +104,8 @@ export function TranscriptPanel() {
     // most confident direct hit and skips operator-dismissed references —
     // see pickAutoPresentTarget for why.
     const directHit = pickAutoPresentTarget(detections, (verseRef) =>
-      useDetectionStore.getState().isDismissed(verseRef, "direct")
+      useDetectionStore.getState().isDismissed(verseRef, "direct") ||
+      useDetectionStore.getState().isDismissed(verseRef, "ai")
     )
     if (directHit && directHit.book_number > 0) {
       const detectedVerse = {

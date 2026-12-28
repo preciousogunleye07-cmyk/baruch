@@ -17,6 +17,7 @@ interface SettingsState {
   cooldownMs: number
   onboardingComplete: boolean
   sttProvider: SttProvider
+  geminiApiKey: string
   cloudService: CloudServiceId
   cloudKeys: CloudKeys
 
@@ -30,6 +31,7 @@ interface SettingsState {
   setCooldownMs: (ms: number) => void
   setOnboardingComplete: (complete: boolean) => void
   setSttProvider: (provider: SttProvider) => void
+  setGeminiApiKey: (key: string) => void
   setCloudService: (service: CloudServiceId) => void
   setCloudKeys: (keys: CloudKeys) => void
 }
@@ -45,6 +47,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   cooldownMs: 2500,
   onboardingComplete: false,
   sttProvider: "browser",
+  geminiApiKey: "",
   cloudService: "groq",
   cloudKeys: {},
 
@@ -58,6 +61,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setCooldownMs: (cooldownMs) => set({ cooldownMs }),
   setOnboardingComplete: (onboardingComplete) => set({ onboardingComplete }),
   setSttProvider: (sttProvider) => set({ sttProvider }),
+  setGeminiApiKey: (geminiApiKey) => set({ geminiApiKey }),
   setCloudService: (cloudService) => set({ cloudService }),
   setCloudKeys: (cloudKeys) => set({ cloudKeys }),
 }))
@@ -73,6 +77,7 @@ const PERSISTED_KEYS = [
   "cooldownMs",
   "onboardingComplete",
   "sttProvider",
+  "geminiApiKey",
   "cloudService",
   "cloudKeys",
 ] as const satisfies readonly (keyof SettingsState)[]

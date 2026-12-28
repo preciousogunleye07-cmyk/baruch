@@ -35,6 +35,7 @@ export const transcriptionActions = {
     try {
       await invoke("start_transcription", {
         ...listeningArgs(settings),
+        geminiKey: settings.geminiApiKey,
         deviceId: settings.audioDeviceId,
         gain: settings.gain,
       })
@@ -80,6 +81,13 @@ export function useTranscription(options?: UseTranscriptionOptions) {
   useTauriEvent<string>("stt_error", (msg) => {
     useTranscriptStore.getState().setConnectionStatus("error")
     toast.error("Listening stopped working", { description: msg, id: "stt-error" })
+  })
+
+  useTauriEvent<string>("finder_problem", (message) => {
+    toast.warning("Finding unnamed verses has paused", {
+      id: "finder-problem",
+      description: `${message} Verses said by name still work.`,
+    })
   })
 
   useTauriEvent("stt_behind", () => {
