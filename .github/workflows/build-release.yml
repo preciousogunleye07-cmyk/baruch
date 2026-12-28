@@ -5,6 +5,12 @@ on:
     tags:
       - v*
   workflow_dispatch:
+    inputs:
+      platforms:
+        description: Which installers to build
+        type: choice
+        default: windows-and-intel-mac
+        options: [windows-and-intel-mac, windows, intel-mac, all]
 
 permissions:
   contents: write
@@ -14,29 +20,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      include: ${{ steps.pick.outputs.include }}
+    steps:
+      - id: pick
+        env:
+          CHOICE: ${{ inputs.platforms || 'all' }}
+        run: |
+          jq -nc --arg c "$CHOICE" '[
+            {os:"windows-latest",target:"x86_64-pc-windows-msvc",platform:"Windows x64",on:["windows-and-intel-mac","windows"]},
+            {os:"macos-15-intel",target:"x86_64-apple-darwin",platform:"macOS Intel",on:["windows-and-intel-mac","intel-mac"]},
+            {os:"macos-latest",target:"aarch64-apple-darwin",platform:"macOS Apple Silicon",on:[]},
+            {os:"ubuntu-24.04",target:"x86_64-unknown-linux-gnu",platform:"Linux x64",on:[]}
+          ] | map(select($c=="all" or (.on|index($c))) | del(.on))' | sed 's/^/include=/' >> "$GITHUB_OUTPUT"
+
   build:
+    needs: plan
     name: Build (${{ matrix.target }})
     timeout-minutes: 45
 
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            platform: macOS Apple Silicon
-
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-            platform: macOS Intel
-
-          - os: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-            platform: Linux x64
-
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            platform: Windows x64
+        # Private repositories have limited minutes and macOS costs the most,
+        # so a manual run builds only what was asked for. Tags build everything.
+        include: ${{ fromJSON(needs.plan.outputs.include) }}
 
     runs-on: ${{ matrix.os }}
 
@@ -236,7 +246,7 @@ jobs:
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: rhema-${{ matrix.target }}
+          name: baruch-${{ matrix.target }}
           path: dist/
           if-no-files-found: error
           retention-days: 7
@@ -254,14 +264,14 @@ jobs:
     # The release is a draft and the notes list any missing platform, so a human
     # decides whether to publish or re-run. `!cancelled()` still respects a
     # manual cancel of the whole run.
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.build.result != 'skipped' }}
     runs-on: ubuntu-latest
 
     steps:
       - name: Download all build artifacts
         uses: actions/download-artifact@v4
         with:
-          pattern: rhema-*
+          pattern: baruch-*
           path: artifacts
           merge-multiple: false
 
