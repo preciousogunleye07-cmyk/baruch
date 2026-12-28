@@ -85,12 +85,12 @@ async fn heard(State(hearing): State<Hearing>, Query(q): Query<Key>, Json(heard)
     }
 }
 
-/// Answers when Baruch stops listening, or after 25 seconds to be asked again.
+/// Answers when Baruch stops listening, or after a few seconds to be asked again.
 async fn wait(State(hearing): State<Hearing>, Query(q): Query<Key>) -> StatusCode {
     let Some(mut alive) = hearing.with(&q.key, |s| s.alive.subscribe()) else {
         return StatusCode::GONE;
     };
-    match tokio::time::timeout(Duration::from_secs(25), alive.changed()).await {
+    match tokio::time::timeout(Duration::from_secs(6), alive.changed()).await {
         Ok(_) => StatusCode::GONE,
         Err(_) => StatusCode::NO_CONTENT,
     }

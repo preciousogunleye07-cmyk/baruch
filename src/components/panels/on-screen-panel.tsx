@@ -1,5 +1,6 @@
 import { useEffect } from "react"
 import {
+  BellRingIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   EyeIcon,
@@ -7,11 +8,19 @@ import {
   MicOffIcon,
   SearchIcon,
   SendIcon,
+  XIcon,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { CanvasVerse } from "@/components/ui/canvas-verse"
 import { useQuickFindStore } from "@/components/operator/quick-find"
-import { useAudioStore, useBibleStore, useBroadcastStore, useTranscriptStore } from "@/stores"
+import {
+  useAudioStore,
+  useBibleStore,
+  useBroadcastStore,
+  useDetectionStore,
+  useTranscriptStore,
+} from "@/stores"
+import type { DetectionResult } from "@/types"
 import { presentVerse, toVerseRenderData } from "@/hooks/use-broadcast"
 import { bibleActions } from "@/hooks/use-bible"
 import { transcriptionActions } from "@/hooks/use-transcription"
@@ -50,6 +59,100 @@ function ListeningFailed() {
           Listen again
         </Button>
       )}
+    </div>
+  )
+}
+
+/** The pastor said something like "media team, where is that scripture?" */
+function MediaCalled() {
+  const called = useTranscriptStore((s) => s.mediaCalled)
+  const live = useBroadcastStore((s) => s.liveSourceVerse)
+  const done = () => useTranscriptStore.getState().setMediaCalled(false)
+
+  // A new verse on screen answers the call, and an old call helps nobody.
+  useEffect(() => done(), [live])
+  useEffect(() => {
+    if (!called) return
+    const timer = setTimeout(done, 30_000)
+    return () => clearTimeout(timer)
+  }, [called])
+
+  if (!called) return null
+  return (
+    <div
+      role="alert"
+      className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-border bg-primary/20 px-4 py-3"
+    >
+      <BellRingIcon className="size-4.5 shrink-0" />
+      <p className="min-w-40 flex-1 text-sm">
+        <span className="font-semibold">The pastor is calling you.</span> The screen may be missing
+        a verse.
+      </p>
+      <Button
+        size="sm"
+        onClick={() => {
+          done()
+          useQuickFindStore.getState().setOpen(true)
+        }}
+      >
+        <SearchIcon />
+        Find a verse
+      </Button>
+      <Button size="icon-sm" variant="ghost" aria-label="Dismiss" title="Dismiss" onClick={done}>
+        <XIcon />
+      </Button>
+    </div>
+  )
+}
+
+/** Several passages fit what was said, so a person picks. */
+function Choices() {
+  const choices = useDetectionStore((s) => s.choices)
+  const live = useBroadcastStore((s) => s.liveSourceVerse)
+  const clear = () => useDetectionStore.getState().setChoices([])
+  useEffect(() => clear(), [live])
+
+  if (choices.length === 0) return null
+  const show = (d: DetectionResult) => {
+    clear()
+    const verse = {
+      id: 0,
+      translation_id: useBibleStore.getState().activeTranslationId,
+      book_number: d.book_number,
+      book_name: d.book_name,
+      book_abbreviation: "",
+      chapter: d.chapter,
+      verse: d.verse,
+      text: d.verse_text,
+    }
+    setScreenVisible(true)
+    void presentVerse(verse)
+    bibleActions.navigateToVerse(d.book_number, d.chapter, d.verse)
+  }
+  return (
+    <div data-slot="choices" className="border-t border-border px-4 py-3">
+      <div className="mb-2 flex items-center justify-between">
+        <h3 className="text-sm font-semibold">
+          {choices.length > 1 ? "Which one does the pastor mean?" : "Is it this one?"}
+        </h3>
+        <Button size="icon-sm" variant="ghost" aria-label="Dismiss" title="Dismiss" onClick={clear}>
+          <XIcon />
+        </Button>
+      </div>
+      <ul className="flex flex-col gap-2">
+        {choices.slice(0, 2).map((d) => (
+          <li key={d.verse_ref} className="flex items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold">{d.verse_ref}</p>
+              <p className="truncate text-sm text-muted-foreground">{d.verse_text}</p>
+            </div>
+            <Button size="sm" onClick={() => show(d)}>
+              <SendIcon />
+              Put on screen
+            </Button>
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }
@@ -182,6 +285,8 @@ export function OnScreenPanel() {
           <ChevronRightIcon className="size-5" />
         </Button>
       </div>
+      <MediaCalled />
+      <Choices />
       <ReadyVerse />
       <ListeningFailed />
     </section>

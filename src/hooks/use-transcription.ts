@@ -2,11 +2,13 @@ import { useCallback } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { toast } from "sonner"
 import { useAudioStore } from "@/stores/audio-store"
+import { useDetectionStore } from "@/stores/detection-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { listeningArgs, missingKeyFor } from "@/lib/cloud-services"
 import { openSettings } from "@/lib/settings-dialog"
 import { mark } from "@/lib/latency-marks"
+import type { DetectionResult } from "@/types"
 import { useTauriEvent } from "./use-tauri-event"
 
 interface TranscriptPartialPayload {
@@ -62,6 +64,8 @@ export const transcriptionActions = {
     }
     transcript.setTranscribing(false)
     transcript.setPartial("")
+    transcript.setFinderPaused(null)
+    transcript.setMediaCalled(false)
     transcript.setConnectionStatus("disconnected")
   },
 }
@@ -88,6 +92,16 @@ export function useTranscription(options?: UseTranscriptionOptions) {
       id: "finder-problem",
       description: `${message} Verses said by name still work.`,
     })
+  })
+
+  useTauriEvent<string | null>("finder_status", (reason) => {
+    useTranscriptStore.getState().setFinderPaused(reason)
+  })
+  useTauriEvent("media_called", () => {
+    useTranscriptStore.getState().setMediaCalled(true)
+  })
+  useTauriEvent<DetectionResult[]>("verse_choices", (choices) => {
+    useDetectionStore.getState().setChoices(choices)
   })
 
   useTauriEvent("stt_behind", () => {

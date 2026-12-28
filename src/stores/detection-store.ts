@@ -34,6 +34,9 @@ function pruneDismissed(
 
 interface DetectionState {
   detections: DetectionResult[]
+  /** Passages that all fit what was said, for the operator to pick from. */
+  choices: DetectionResult[]
+  setChoices: (choices: DetectionResult[]) => void
   // Dismissed `source|verse_ref` keys → the time their suppression expires.
   dismissed: Record<string, number>
   autoMode: boolean
@@ -52,6 +55,8 @@ interface DetectionState {
 
 export const useDetectionStore = create<DetectionState>((set, get) => ({
   detections: [],
+  choices: [],
+  setChoices: (choices) => set({ choices }),
   dismissed: {},
   autoMode: false,
   confidenceThreshold: 0.8,
@@ -133,7 +138,7 @@ export const useDetectionStore = create<DetectionState>((set, get) => ({
     const expiresAt = get().dismissed[dismissKey(verseRef, source)]
     return expiresAt !== undefined && expiresAt > Date.now()
   },
-  clearDetections: () => set({ detections: [], dismissed: {} }),
+  clearDetections: () => set({ detections: [], choices: [], dismissed: {} }),
   setAutoMode: (autoMode) => set({ autoMode }),
   setConfidenceThreshold: (confidenceThreshold) =>
     set({ confidenceThreshold }),

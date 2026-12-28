@@ -469,12 +469,23 @@ struct IncompleteRef {
 /// Phrases that ask for the verse mentioned last. "Previous verse" is not one:
 /// it means the verse before this one, see `voice_steps`.
 const PREVIOUS_VERSE_PHRASES: &[&str] = &[
-    "last verse",
+    "last verse we",
+    "last verse you",
+    "last verse i ",
     "that verse again",
+    "that scripture again",
+    "back to that scripture",
+    "back to that passage",
+    "back to where we were",
     "go back to that verse",
     "back to that verse",
     "the same verse",
     "repeat that verse",
+];
+
+/// Phrases that ask for the passage before the one being read.
+const EARLIER_PASSAGE_PHRASES: &[&str] = &[
+    "previous scripture", "previous passage", "last scripture we", "last passage we", "other scripture we read",
 ];
 
 pub struct DirectDetector {
@@ -499,6 +510,30 @@ impl DirectDetector {
     /// A chapter named with no verse yet, such as "Mark chapter 10".
     pub fn open_chapter(&self) -> Option<&VerseRef> {
         self.incomplete.as_ref().filter(|i| !i.chapter_is_default).map(|i| &i.verse_ref)
+    }
+
+    /// Forget a chapter waiting for its verse, once it has been opened.
+    pub fn close_chapter(&mut self) {
+        self.incomplete = None;
+    }
+
+    /// The book and chapter last spoken of.
+    pub fn current_chapter(&self) -> Option<(i32, i32)> {
+        Some((self.context.last_book()?.0, self.context.last_chapter()?))
+    }
+
+    /// "Verse 5" now means this chapter, however it came on screen.
+    pub fn follow(&mut self, book_number: i32, book_name: &str, chapter: i32) {
+        if self.current_chapter() == Some((book_number, chapter)) {
+            return;
+        }
+        self.context.update(&VerseRef {
+            book_number,
+            book_name: book_name.to_string(),
+            chapter,
+            verse_start: 0,
+            verse_end: None,
+        });
     }
 
     /// Recent detections for context tracking.
@@ -610,8 +645,9 @@ impl DirectDetector {
                 // one parked from an earlier partial is stale. Drop it and let
                 // the book matcher below read what was actually said.
                 self.incomplete = None;
-            } else if let Some(cont) =
-                parser::try_extract_continuation(text, incomplete.chapter_is_default)
+            } else if let Some(cont) = parser::try_extract_continuation(text, incomplete.chapter_is_default)
+                // "Two verses back" does not finish "Genesis 22" as verse 2.
+                .filter(|_| !crate::voice_steps::only_moves(text))
             {
                 match cont {
                     parser::Continuation::ChapterAndVerse(ch, v) => {
@@ -961,9 +997,15 @@ impl DirectDetector {
     /// Check if text contains a "previous verse" / "last verse" command.
     fn check_previous_verse_command(&self, text: &str) -> Option<Detection> {
         let lower = text.to_lowercase();
-        for phrase in PREVIOUS_VERSE_PHRASES {
+        let earlier = EARLIER_PASSAGE_PHRASES.iter().any(|p| lower.contains(p));
+        let now_reading = self.current_chapter();
+        for phrase in PREVIOUS_VERSE_PHRASES.iter().chain(EARLIER_PASSAGE_PHRASES) {
             if lower.contains(phrase) {
-                if let Some(prev_ref) = self.recent_detections.front() {
+                let wanted = self
+                    .recent_detections
+                    .iter()
+                    .find(|r| !earlier || now_reading != Some((r.book_number, r.chapter)));
+                if let Some(prev_ref) = wanted {
                     #[expect(
                         clippy::cast_possible_truncation,
                         reason = "timestamp millis won't exceed u64 for centuries"
@@ -1366,11 +1408,41 @@ mod tests {
         assert!(!results.is_empty());
 
         // Then ask for "previous verse"
-        let results = detector.detect("can you show me the last verse");
+        let results = detector.detect("can you show me the last verse we read");
         assert!(!results.is_empty());
         assert_eq!(results[0].verse_ref.book_name, "John");
         assert_eq!(results[0].verse_ref.chapter, 3);
         assert_eq!(results[0].verse_ref.verse_start, 16);
+    }
+
+    #[test]
+    fn goes_back_to_the_earlier_passage() {
+        let mut detector = DirectDetector::new();
+        detector.detect("John 3:16");
+        detector.detect("Romans 8:28");
+        let back = detector.detect("go back to the previous scripture");
+        assert_eq!((back[0].verse_ref.book_number, back[0].verse_ref.verse_start), (43, 16));
+    }
+
+    #[test]
+    fn a_verse_number_means_the_chapter_on_screen() {
+        let mut detector = DirectDetector::new();
+        detector.detect("Romans 8:28");
+        detector.follow(43, "John", 4);
+        let r = &detector.detect("let us jump to verse 10")[0].verse_ref;
+        assert_eq!((r.book_number, r.chapter, r.verse_start), (43, 4, 10));
+    }
+
+    #[test]
+    fn directions_are_not_references() {
+        let mut detector = DirectDetector::new();
+        detector.detect("Genesis 22:1");
+        for text in [
+            "last verse", "go back two verses", "go back 2 verses", "skip 3 verses", "read the last two verses",
+            "move to the last verse in Genesis chapter 22", "two verses back please", "go to the end of the chapter",
+        ] {
+            assert!(detector.detect(text).is_empty(), "{text}");
+        }
     }
 
     #[test]

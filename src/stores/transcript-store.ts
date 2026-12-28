@@ -8,7 +8,13 @@ interface TranscriptState {
   currentPartial: string
   isTranscribing: boolean
   connectionStatus: ConnectionStatus
+  /** Why finding unnamed verses is waiting, or null when it is working. */
+  finderPaused: string | null
+  /** The pastor called the media team and nobody has answered yet. */
+  mediaCalled: boolean
 
+  setFinderPaused: (reason: string | null) => void
+  setMediaCalled: (called: boolean) => void
   addSegment: (segment: TranscriptSegment) => void
   setPartial: (text: string) => void
   setTranscribing: (transcribing: boolean) => void
@@ -21,7 +27,11 @@ export const useTranscriptStore = create<TranscriptState>((set) => ({
   currentPartial: "",
   isTranscribing: false,
   connectionStatus: "disconnected",
+  finderPaused: null,
+  mediaCalled: false,
 
+  setFinderPaused: (finderPaused) => set({ finderPaused }),
+  setMediaCalled: (mediaCalled) => set({ mediaCalled }),
   addSegment: (segment) =>
     set((state) => ({
       segments: [...state.segments, segment],

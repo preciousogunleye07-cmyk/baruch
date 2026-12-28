@@ -211,6 +211,12 @@ impl ReadingMode {
         }
     }
 
+    /// Book, chapter and verse last shown, even after a long pause.
+    pub fn position(&self) -> Option<(i32, i32, i32)> {
+        let verse = self.verses.get(self.current_index)?.verse_number;
+        Some((self.book_number, self.chapter, verse))
+    }
+
     /// Fully deactivate reading mode and clear all loaded verses.
     /// Called when the user turns the toggle OFF.
     pub fn deactivate(&mut self) {
@@ -294,33 +300,6 @@ impl ReadingMode {
                     BareNumberContext::None => {}
                 }
             }
-        }
-
-        // "next chapter"
-        if trimmed.contains("next chapter") {
-            let new_chapter = self.chapter + 1;
-            log::info!("[READING] 'Next chapter' command detected → chapter {new_chapter}");
-            return Some(ChapterChange {
-                book_number: self.book_number,
-                book_name: self.book_name.clone(),
-                new_chapter,
-                start_verse: None,
-            });
-        }
-
-        // "previous chapter"
-        if trimmed.contains("previous chapter") {
-            if self.chapter > 1 {
-                let new_chapter = self.chapter - 1;
-                log::info!("[READING] 'Previous chapter' command detected → chapter {new_chapter}");
-                return Some(ChapterChange {
-                    book_number: self.book_number,
-                    book_name: self.book_name.clone(),
-                    new_chapter,
-                    start_verse: None,
-                });
-            }
-            return None;
         }
 
         // "chapter N" or "chapter N verse M" or "N verse M" anywhere in text
@@ -555,8 +534,8 @@ fn extract_verse_number(text: &str) -> Option<i32> {
                 first_num, rest_trimmed.split_whitespace().next().unwrap_or(""));
             return None; // Let check_chapter_command handle it
         }
-        // Single number - return it as verse
-        return Some(first_num);
+        // A number said alone is a verse. "Two people came to me" is not.
+        return rest_trimmed.chars().all(|c| !c.is_alphanumeric()).then_some(first_num);
     }
 
     None
@@ -794,6 +773,8 @@ mod tests {
 
     #[test]
     fn test_extract_verse_number_no_match() {
+        assert_eq!(extract_verse_number("two people came to me"), None);
+        assert_eq!(extract_verse_number("one day he went out"), None);
         assert_eq!(extract_verse_number("hello world"), None);
         assert_eq!(extract_verse_number("the weather is nice"), None);
     }
@@ -869,35 +850,6 @@ mod tests {
     fn test_chapter_command_no_verses_ignored() {
         let mut rm = ReadingMode::new();
         let result = rm.check_chapter_command("chapter seven");
-        assert_eq!(result, None);
-    }
-
-    #[test]
-    fn test_next_chapter_command() {
-        let mut rm = ReadingMode::new();
-        rm.start(1, "Genesis", 5, 1, vec![(1, "Text.".to_string())]);
-
-        let result = rm.check_chapter_command("next chapter");
-        assert!(result.is_some());
-        assert_eq!(result.unwrap().new_chapter, 6);
-    }
-
-    #[test]
-    fn test_previous_chapter_command() {
-        let mut rm = ReadingMode::new();
-        rm.start(1, "Genesis", 5, 1, vec![(1, "Text.".to_string())]);
-
-        let result = rm.check_chapter_command("previous chapter");
-        assert!(result.is_some());
-        assert_eq!(result.unwrap().new_chapter, 4);
-    }
-
-    #[test]
-    fn test_previous_chapter_at_chapter_1() {
-        let mut rm = ReadingMode::new();
-        rm.start(1, "Genesis", 1, 1, vec![(1, "Text.".to_string())]);
-
-        let result = rm.check_chapter_command("previous chapter");
         assert_eq!(result, None);
     }
 

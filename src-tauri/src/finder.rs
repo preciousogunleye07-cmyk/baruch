@@ -19,75 +19,147 @@ pub fn preacher_commanded() {
     COMMANDS.fetch_add(1, Ordering::SeqCst);
 }
 
-/// Free keys allow only so many questions a minute.
+/// Set when the pastor calls the media team: the next answer is only offered.
+static CALLED: AtomicBool = AtomicBool::new(false);
+
+/// Ask again about what was just said, because the screen missed something.
+pub fn look_again(speech: &Speech) {
+    if let Ok(mut s) = speech.lock() {
+        s.look_again();
+        CALLED.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Free keys allow only so many questions a minute, usually 15.
 const PAUSE: Duration = Duration::from_secs(5);
-const PAUSE_AT_LIMIT: Duration = Duration::from_secs(40);
-/// A passage is offered once, then not again for this long.
-const REPEAT_AFTER: Duration = Duration::from_secs(180);
+/// After a failure that is probably only a moment of bad network.
+const PAUSE_AFTER_FAILURE: Duration = Duration::from_secs(4);
+/// A passage put on screen is not put there again for this long, because the
+/// same words are still being heard.
+const REPEAT_AFTER: Duration = Duration::from_secs(45);
+/// Below this a passage waits in the list for the operator.
+const SURE: f64 = 0.8;
 
 pub type Speech = Arc<Mutex<Listener>>;
 
 /// Listen along until `active` turns false.
 pub fn start(app: AppHandle, finder: VerseFinder, speech: Speech, active: Arc<AtomicBool>) {
     tauri::async_runtime::spawn(async move {
-        let mut offered: Vec<(i32, i32, i32, Instant)> = Vec::new();
-        let mut warned = false;
+        let mut shown: Vec<(String, Instant)> = Vec::new();
+        let mut failures = 0;
         let mut wait = Duration::ZERO;
         while active.load(Ordering::SeqCst) {
-            tokio::time::sleep(Duration::from_millis(400)).await;
-            wait = wait.saturating_sub(Duration::from_millis(400));
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            wait = wait.saturating_sub(Duration::from_millis(300));
             if !wait.is_zero() {
                 continue;
             }
             let Some((earlier, newest)) = speech.lock().ok().and_then(|mut s| s.question()) else { continue };
             wait = PAUSE;
+            let called = CALLED.swap(false, Ordering::SeqCst);
             let commands = COMMANDS.load(Ordering::SeqCst);
             let screen = on_screen(&app);
             let asked = Instant::now();
             match finder.find(&earlier, &newest, screen.as_deref().unwrap_or_default()).await {
                 Ok(found) => {
-                    warned = false;
+                    if std::mem::take(&mut failures) > 0 {
+                        let _ = app.emit("finder_status", None::<String>);
+                    }
                     log::info!("[FINDER] {} found in {:.1?}", found.len(), asked.elapsed());
-                    offered.retain(|o| o.3.elapsed() < REPEAT_AFTER);
+                    shown.retain(|(_, at)| at.elapsed() < REPEAT_AFTER);
                     let fresh = COMMANDS.load(Ordering::SeqCst) == commands;
-                    let results: Vec<DetectionResult> = found
-                        .iter()
-                        .filter(|f| {
-                            !offered.iter().any(|o| (o.0, o.1, o.2) == (f.book_number, f.chapter, f.verse_start))
-                        })
-                        .filter_map(|f| resolve(&app, f, fresh))
-                        .filter(|r| screen.as_deref() != Some(r.verse_ref.as_str()))
-                        .collect();
-                    offered.extend(results.iter().map(|r| (r.book_number, r.chapter, r.verse, Instant::now())));
-                    if !results.is_empty() && active.load(Ordering::SeqCst) {
-                        let _ = app.emit("verse_detections", &results);
+                    let mut results: Vec<(DetectionResult, FoundVerse)> =
+                        found.into_iter().filter_map(|f| Some((resolve(&app, &f)?, f))).collect();
+                    // One of the readings is already showing, so the other one
+                    // is only an alternative to it.
+                    let before = results.len();
+                    results.retain(|(r, _)| screen.as_deref() != Some(r.verse_ref.as_str()));
+                    let settled = results.len() < before;
+                    results.retain(|(r, _)| called || !shown.iter().any(|(s, _)| *s == r.verse_ref));
+                    if results.is_empty() || !active.load(Ordering::SeqCst) {
+                        continue;
+                    }
+                    let may_show = fresh && !called && !settled;
+                    let place = screen.as_deref().and_then(|s| s.rsplit_once(':')).map(|(chapter, _)| chapter.to_string());
+                    let chosen = if may_show { choose(&results, &newest, place.as_deref()) } else { None };
+                    if let Some(i) = chosen {
+                        results[i].0.auto_queued = true;
+                        shown.push((results[i].0.verse_ref.clone(), Instant::now()));
+                    }
+                    let several = results.len() > 1;
+                    let results: Vec<DetectionResult> = results.into_iter().map(|(r, _)| r).collect();
+                    let _ = app.emit("verse_detections", &results);
+                    if chosen.is_none() && (several || called) {
+                        let _ = app.emit("verse_choices", &results);
                     }
                 }
                 Err(e) => {
                     log::warn!("[FINDER] {}", e.message);
-                    if !std::mem::replace(&mut warned, true) || e.permanent {
-                        let _ = app.emit("finder_problem", &e.message);
+                    // These words still need an answer.
+                    if let Ok(mut s) = speech.lock() {
+                        s.unanswered();
                     }
+                    if called {
+                        CALLED.store(true, Ordering::SeqCst);
+                    }
+                    failures += 1;
                     if e.permanent {
+                        let _ = app.emit("finder_problem", &e.message);
+                        let _ = app.emit("finder_status", Some(&e.message));
                         return;
                     }
-                    wait = PAUSE_AT_LIMIT;
+                    // One slow answer is not worth mentioning.
+                    if failures > 1 || e.retry_after.is_some() {
+                        let _ = app.emit("finder_status", Some(&e.message));
+                    }
+                    wait = e.retry_after.unwrap_or(PAUSE_AFTER_FAILURE);
                 }
             }
         }
+        let _ = app.emit("finder_status", None::<String>);
     });
+}
+
+/// Which passage goes on screen by itself. `None` leaves it to the operator.
+fn choose(results: &[(DetectionResult, FoundVerse)], newest: &str, place: Option<&str>) -> Option<usize> {
+    // Still telling a story from the chapter being read: do not pull the
+    // screen back to where the story began.
+    let retelling = |i: usize| {
+        let (r, f) = &results[i];
+        f.kind == "story" && place.is_some_and(|p| r.verse_ref.rsplit_once(':').is_some_and(|(c, _)| c == p))
+    };
+    let sure = match results {
+        [_] => (results[0].1.confidence >= SURE).then_some(0),
+        [(_, a), (_, b)] => match (a.is_certain(), b.is_certain()) {
+            (true, false) => Some(0),
+            (false, true) => Some(1),
+            // Two passages from different words: the later one is current. From
+            // the same words they are rival readings, such as two Gospels.
+            (true, true) if a.heard != b.heard => {
+                let at = |f: &FoundVerse| newest.to_lowercase().rfind(&f.heard.to_lowercase());
+                match (at(a), at(b)) {
+                    (Some(x), Some(y)) if x + a.heard.len() <= y => Some(1),
+                    (Some(x), Some(y)) if y + b.heard.len() <= x => Some(0),
+                    _ => None,
+                }
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    sure.filter(|&i| !retelling(i))
 }
 
 fn on_screen(app: &AppHandle) -> Option<String> {
     let reading: State<'_, Mutex<ReadingMode>> = app.state();
     let rm = reading.lock().ok()?;
-    let verse = rm.current_verse()?;
-    Some(format!("{} {}:{verse}", rm.current_book_name(), rm.current_chapter()))
+    let (_, chapter, verse) = rm.position()?;
+    Some(format!("{} {chapter}:{verse}", rm.current_book_name()))
 }
 
 /// Turn an answer into a verse from the Bible in use. `None` when there is no
 /// such verse, because Gemini can make one up.
-fn resolve(app: &AppHandle, found: &FoundVerse, fresh: bool) -> Option<DetectionResult> {
+fn resolve(app: &AppHandle, found: &FoundVerse) -> Option<DetectionResult> {
     let merged = MergedDetection {
         detection: Detection {
             verse_ref: VerseRef {
@@ -104,7 +176,7 @@ fn resolve(app: &AppHandle, found: &FoundVerse, fresh: bool) -> Option<Detection
             detected_at: 0,
             is_chapter_only: false,
         },
-        auto_queued: fresh && found.is_certain(),
+        auto_queued: false,
     };
     let state: State<'_, Mutex<AppState>> = app.state();
     let mut result = to_result(&*state.lock().ok()?, &merged);
@@ -129,5 +201,31 @@ pub async fn check_gemini_key(api_key: String) -> Result<(), String> {
         Ok(())
     } else {
         Err("The key works, but Gemini did not recognise Psalm 23. Try again.".into())
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn heard(reference: &str, kind: &str, confidence: f64, heard: &str) -> (DetectionResult, FoundVerse) {
+        let result = DetectionResult { verse_ref: reference.into(), ..Default::default() };
+        let found = serde_json::json!({ "book_number": 1, "chapter": 1, "verse_start": 1, "kind": kind, "confidence": confidence, "heard": heard });
+        (result, serde_json::from_value(found).unwrap())
+    }
+
+    #[test]
+    fn one_likely_passage_goes_on_screen_and_rivals_do_not() {
+        let said = "jonah ran from god and remember be still and know that i am god";
+        let jonah = || heard("Jonah 1:17", "story", 0.95, "jonah ran from god");
+        let still = || heard("Psalms 46:10", "quoted", 0.98, "be still and know that i am god");
+        assert_eq!(choose(&[heard("Luke 1:1", "quoted", 0.82, "x")], said, None), Some(0));
+        assert_eq!(choose(&[heard("Luke 1:1", "quoted", 0.7, "x")], said, None), None);
+        assert_eq!(choose(&[still(), jonah()], said, None), Some(0), "the later one is current");
+        assert_eq!(choose(&[jonah(), still()], said, None), Some(1));
+        let gospels = [heard("Mark 5:25", "story", 0.95, "she touched him"), heard("Luke 8:43", "story", 0.95, "she touched him")];
+        assert_eq!(choose(&gospels, "she touched him", None), None);
+        assert_eq!(choose(&[jonah()], said, Some("Jonah 1")), None, "already reading that story");
     }
 }

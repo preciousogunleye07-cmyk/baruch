@@ -33,7 +33,7 @@ pub use semantic::detector::SemanticDetector;
 pub use merger::{DetectionMerger, MergedDetection};
 pub use pipeline::DetectionPipeline;
 pub use sentence_buffer::SentenceBuffer;
-pub use voice_steps::Utterance;
+pub use voice_steps::{land, names_chapter, Move, Utterance};
 pub use reading_mode::{ReadingMode, ReadingAdvance, ChapterChange};
 
 #[cfg(feature = "onnx")]

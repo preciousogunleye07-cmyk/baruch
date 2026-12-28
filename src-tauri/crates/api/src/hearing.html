@@ -41,18 +41,28 @@ const store = v => { try { if (v) localStorage.lang = v; return localStorage.lan
 
 // One request at a time, so words arrive in order. Older partials are skipped.
 let queue = [], sending = false
+let misses = 0
 async function tell(kind, text) {
-  if (kind === "partial") queue = queue.filter(m => m.kind !== "partial")
+  // The first one may be on its way already.
+  if (kind === "partial") queue = queue.filter((m, i) => m.kind !== "partial" || (sending && i === 0))
   queue.push({ kind, text })
   if (sending) return
   sending = true
   while (queue.length) {
     try {
-      const r = await fetch(url("heard"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(queue.shift()) })
-      if (r.status === 410) finish()
-    } catch { finish() }
+      const r = await fetch(url("heard"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(queue[0]), signal: AbortSignal.timeout(4000) })
+      if (r.status === 410) return finish()
+      queue.shift(); misses = 0
+    } catch { if (!await missed()) return }
   }
   sending = false
+}
+
+// One failed request is a hiccup; only a run of them means Baruch has closed.
+async function missed() {
+  if (++misses > 8) { finish(); return false }
+  await new Promise(r => setTimeout(r, 400))
+  return true
 }
 
 function finish() {
@@ -68,11 +78,14 @@ function start() {
   running = true
   rec = new Recognition()
   const mine = rec
-  let heardSomething = false
+  let heardSomething = false, unfinished = ""
+  alive()
   Object.assign(rec, { continuous: true, interimResults: true, lang: $("lang").value })
-  rec.onstart = () => { show("Baruch is listening", "Keep this tab open. Go back to Baruch to see the verses."); tell("ready") }
+  rec.onsoundstart = rec.onsoundend = rec.onspeechstart = rec.onspeechend = rec.onaudiostart = alive
+  rec.onstart = () => { alive(); show("Baruch is listening", "Keep this tab open. Go back to Baruch to see the verses."); tell("ready") }
   rec.onresult = e => {
-    heardSomething = true; fails = 0
+    if (rec !== mine) return
+    heardSomething = true; fails = 0; alive()
     let partial = ""
     for (let i = e.resultIndex; i < e.results.length; i++) {
       const words = e.results[i][0].transcript.trim()
@@ -81,7 +94,8 @@ function start() {
       else partial += ` ${words}`
       $("words").textContent = words
     }
-    if (partial) tell("partial", partial.trim())
+    unfinished = partial.trim()
+    if (unfinished) tell("partial", unfinished)
   }
   rec.onerror = e => {
     if (e.error === "not-allowed" || e.error === "service-not-allowed")
@@ -94,21 +108,45 @@ function start() {
   // Chrome ends every session after a minute or so, and after silence.
   rec.onend = () => {
     if (over || !running || rec !== mine) return
+    // Chrome can end in the middle of a sentence and forget it.
+    if (unfinished) tell("final", unfinished)
     if (fails) show("Trying to reconnect…", "Chrome needs the internet to listen.")
-    setTimeout(() => { if (!over && running && rec === mine) start() }, heardSomething ? 0 : Math.min(250 * 2 ** fails, 4000))
+    const again = () => { if (!over && running && rec === mine) start() }
+    if (heardSomething) again()
+    else setTimeout(again, Math.min(250 * 2 ** fails, 4000))
   }
-  rec.start()
+  try { rec.start() } catch { setTimeout(() => { if (!over && running && rec === mine) start() }, 1000) }
+}
+
+// Chrome sometimes goes quiet without saying it has stopped.
+let lastSign = 0
+function alive() { lastSign = Date.now() }
+function wake() {
+  if (!running || over || Date.now() - lastSign < 12000) return
+  const old = rec
+  alive()
+  old.onend = old.onresult = old.onerror = null
+  old.abort()
+  setTimeout(() => { if (!over && running && rec === old) start() }, 300)
 }
 
 async function watchBaruch() {
   while (!over) {
-    try { if ((await fetch(url("wait"))).status === 410) finish() } catch { finish() }
+    // Answers come every few seconds, even while the tab is hidden and its
+    // timers are slowed down, so this is also what notices a silent Chrome.
+    try {
+      if ((await fetch(url("wait"), { signal: AbortSignal.timeout(20000) })).status === 410) finish()
+      misses = 0
+    } catch { await missed() }
+    wake()
   }
 }
 
 if ([...$("lang").options].some(o => o.value === store())) $("lang").value = store()
 $("lang").onchange = () => { store($("lang").value); if (running) { rec.onend = null; rec.abort(); start() } }
 $("again").onclick = () => { fails = 0; start() }
+// A held lock asks Chrome not to freeze this tab in the background.
+navigator.locks?.request("baruch-listening", () => new Promise(() => {}))
 if (Recognition) { start(); watchBaruch() }
 else problem("This browser can’t listen", "Copy this page’s address and open it in Google Chrome.")
 </script>

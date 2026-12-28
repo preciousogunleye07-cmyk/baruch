@@ -62,6 +62,7 @@ export function TranscriptPanel() {
     startTranscription,
     stopTranscription,
   } = useTranscription({ onMissingApiKey })
+  const finderPaused = useTranscriptStore((s) => s.finderPaused)
   const hasPartial = useTranscriptStore((s) => s.currentPartial.length > 0)
   const scrollRef = useRef<HTMLDivElement>(null)
   const listeningInChrome = useSettingsStore((s) => s.sttProvider === "browser")
@@ -246,6 +247,12 @@ export function TranscriptPanel() {
           <LivePartialLine scrollRef={scrollRef} />
         </div>
       </div>
+
+      {isTranscribing && finderPaused && (
+        <p role="status" className="shrink-0 border-t border-border px-4 py-2 text-sm text-muted-foreground">
+          {finderPaused} Verses said by name still work.
+        </p>
+      )}
 
       <div className="flex shrink-0 flex-col gap-2 p-3">
         <Button

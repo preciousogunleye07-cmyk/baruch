@@ -43,6 +43,8 @@ pub struct FinderError {
     pub message: String,
     /// The key is wrong, so asking again cannot work.
     pub permanent: bool,
+    /// How long Google asks us to wait, when it says.
+    pub retry_after: Option<Duration>,
 }
 
 #[derive(Clone)]
@@ -66,7 +68,7 @@ impl VerseFinder {
     ///
     /// Fails when Gemini cannot be reached or refuses the request.
     pub async fn find(&self, earlier: &str, newest: &str, on_screen: &str) -> Result<Vec<FoundVerse>, FinderError> {
-        let fail = |message: &str, permanent| FinderError { message: message.into(), permanent };
+        let fail = |message: &str, permanent| FinderError { message: message.into(), permanent, retry_after: None };
         let prompt: Prompt = serde_json::from_str(PROMPT).map_err(|e| fail(&e.to_string(), true))?;
         let or_none = |text: &str| if text.trim().is_empty() { "(none)".to_string() } else { text.trim().to_string() };
         let user = format!(
@@ -93,13 +95,14 @@ impl VerseFinder {
                 // In a header, never the address, so the key stays out of logs.
                 .header("x-goog-api-key", &self.key)
                 .json(&body)
-                .timeout(Duration::from_secs(12))
+                .timeout(Duration::from_secs(9))
                 .send()
                 .await
                 .map_err(|_| fail("Could not reach Gemini. Check the internet connection.", false))?;
             let status = response.status().as_u16();
             // Busy moments usually pass at once, so one more try is worth it.
-            if again && matches!(status, 429 | 503) {
+            // Not at a limit: asking again there only uses up more of it.
+            if again && status == 503 {
                 again = false;
                 tokio::time::sleep(Duration::from_millis(600)).await;
                 continue;
@@ -111,7 +114,7 @@ impl VerseFinder {
             200..=299 => {}
             401 | 403 => return Err(fail("Gemini refused this API key.", true)),
             400 if detail.contains("API key") => return Err(fail("Gemini refused this API key.", true)),
-            429 => return Err(fail("This Gemini key has reached its limit for now.", false)),
+            429 => return Err(at_limit(&answer)),
             _ => {
                 let detail: String = detail.chars().take(160).collect();
                 return Err(fail(format!("Gemini answered with error {status}. {detail}").trim(), false));
@@ -132,6 +135,29 @@ impl VerseFinder {
     }
 }
 
+/// Free keys have a limit each minute and another each day.
+fn at_limit(answer: &serde_json::Value) -> FinderError {
+    let details = answer["error"]["details"].as_array().cloned().unwrap_or_default();
+    let daily = details
+        .iter()
+        .filter_map(|d| d["violations"].as_array())
+        .flatten()
+        .any(|v| v["quotaId"].as_str().is_some_and(|q| q.contains("PerDay")));
+    let asked = details.iter().find_map(|d| d["retryDelay"].as_str()?.trim_end_matches('s').parse::<f64>().ok());
+    if daily {
+        return FinderError {
+            message: "This Gemini key has used up its free questions for today.".into(),
+            permanent: false,
+            retry_after: Some(Duration::from_secs(600)),
+        };
+    }
+    FinderError {
+        message: "Gemini asked for a short pause.".into(),
+        permanent: false,
+        retry_after: Some(Duration::from_secs_f64(asked.unwrap_or(20.0).clamp(5.0, 60.0))),
+    }
+}
+
 /// Collects speech and decides when it is worth asking.
 #[derive(Debug, Default)]
 pub struct Listener {
@@ -141,6 +167,10 @@ pub struct Listener {
     speaking: Vec<String>,
     /// How many words had been heard at the last question.
     asked: usize,
+    /// `asked` before the last question, in case it gets no answer.
+    before: usize,
+    /// Words before this were a command already obeyed.
+    done: usize,
     /// Words dropped from the front of `said`.
     dropped: usize,
 }
@@ -174,10 +204,33 @@ impl Listener {
             return None;
         }
         // Overlap a little: a quotation may start before the last question.
-        let from = self.asked.saturating_sub(self.dropped).saturating_sub(12).min(all.len());
+        self.done = self.done.min(total);
+        let from = self.asked.saturating_sub(12).max(self.done).saturating_sub(self.dropped).min(all.len());
         let question = (all[..from].join(" "), all[from..].join(" "));
+        self.before = self.asked;
         self.asked = total;
         Some(question)
+    }
+
+    /// The last question got no answer, so its words are asked about again.
+    pub fn unanswered(&mut self) {
+        self.asked = self.asked.min(self.before);
+    }
+
+    fn total(&self) -> usize {
+        self.dropped + self.said.len() + self.speaking.len()
+    }
+
+    /// What was said so far was a command and has been obeyed.
+    pub fn obeyed(&mut self) {
+        self.asked = self.total();
+        self.done = self.asked;
+    }
+
+    /// Look once more at about the last half minute.
+    pub fn look_again(&mut self) {
+        self.done = 0;
+        self.asked = self.total().saturating_sub(70);
     }
 }
 
@@ -232,14 +285,40 @@ mod tests {
     async fn a_bad_key_is_permanent_and_a_limit_is_not() {
         let bad = ask("400 Bad Request", r#"{"error":{"message":"API key not valid."}}"#).await.0.unwrap_err();
         assert!(bad.permanent);
-        let full = ("429 Too Many Requests", "{}");
-        assert!(!ask_each(&[full, full]).await.0.unwrap_err().permanent);
+        let minute = r#"{"error":{"details":[{"violations":[{"quotaId":"GenerateRequestsPerMinutePerProjectPerModel-FreeTier"}]},{"retryDelay":"23.5s"}]}}"#;
+        let limit = ask("429 Too Many Requests", minute).await.0.unwrap_err();
+        assert!(!limit.permanent && limit.retry_after == Some(Duration::from_secs_f64(23.5)));
+        let day = minute.replace("PerMinutePer", "PerDayPer");
+        assert_eq!(ask("429 Too Many Requests", &day).await.0.unwrap_err().retry_after, Some(Duration::from_secs(600)));
     }
 
     #[tokio::test]
     async fn a_busy_moment_gets_one_more_try() {
         let found = ask_each(&[("503 Service Unavailable", "{}"), ("200 OK", "{}")]).await.0;
         assert!(found.unwrap().is_empty());
+    }
+
+    #[test]
+    fn nothing_said_during_a_failure_is_lost() {
+        let mut l = Listener::default();
+        l.hear("Jonah ran from God and a great fish swallowed him", true);
+        assert!(l.question().unwrap().1.contains("Jonah"));
+        l.unanswered();
+        l.hear("and he was there for three days", true);
+        assert!(l.question().unwrap().1.starts_with("Jonah ran from God"));
+        assert!(l.question().is_none());
+        l.look_again();
+        assert!(l.question().unwrap().1.contains("Jonah"));
+    }
+
+    #[test]
+    fn an_obeyed_command_is_not_asked_about() {
+        let mut l = Listener::default();
+        l.hear("move to the last verse in Genesis chapter 22", true);
+        l.obeyed();
+        assert!(l.question().is_none());
+        l.hear("and we see how God blessed the family of Abraham", true);
+        assert!(!l.question().unwrap().1.contains("Genesis"));
     }
 
     #[test]

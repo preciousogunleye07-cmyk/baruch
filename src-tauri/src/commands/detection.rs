@@ -14,7 +14,7 @@ use rhema_detection::{DetectionPipeline, MergedDetection, ReadingMode};
 use crate::state::AppState;
 
 /// Serializable detection result for the frontend
-#[derive(Clone, Serialize)]
+#[derive(Clone, Default, Serialize)]
 pub struct DetectionResult {
     pub verse_ref: String,
     pub verse_text: String,

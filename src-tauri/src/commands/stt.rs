@@ -305,6 +305,7 @@ pub async fn start_transcription(
 
     let conn_active = stt_active.clone();
     let provider_log_name = stt_provider.name().to_string();
+    let provider_log_name_for_settle = stt_provider.name();
 
     // Task A: run the STT provider (Deepgram WS+REST or Whisper local).
     tauri::async_runtime::spawn(async move {
@@ -351,20 +352,54 @@ pub async fn start_transcription(
     //
     // Uses spawn_blocking so mutex locks and DB I/O don't starve the tokio
     // runtime (WebSocket readers, event emitters, etc.).
+    let speech = crate::finder::Speech::default();
+    if let Some(finder) = rhema_api::VerseFinder::new(gemini_key.as_deref().unwrap_or_default()) {
+        crate::finder::start(app.clone(), finder, speech.clone(), stt_active.clone());
+    }
+
     let det_app = app.clone();
+    let det_speech = speech.clone();
+    // Online services send words as they are said, so words that stop changing
+    // mean the speaker stopped. "Next" then need not wait for the final text.
+    // Offline words come in slow batches, where a gap means nothing.
+    let settle = (provider_log_name_for_settle != "whisper").then_some(Duration::from_millis(600));
     tauri::async_runtime::spawn(async move {
         let mut last_partial = String::new();
         let mut utterance = rhema_detection::Utterance::default();
-        while let Some((transcript, is_final)) = detect_rx.recv().await {
+        let mut deadline: Option<tokio::time::Instant> = None;
+        loop {
+            let heard = match deadline {
+                Some(at) => tokio::time::timeout_at(at, detect_rx.recv()).await,
+                None => Ok(detect_rx.recv().await),
+            };
+            let (transcript, is_final) = match heard {
+                Ok(Some(heard)) => heard,
+                Ok(None) => break,
+                Err(_) => {
+                    deadline = None;
+                    let (app, speech, text) = (det_app.clone(), det_speech.clone(), last_partial.clone());
+                    utterance = tokio::task::spawn_blocking(move || {
+                        let moves = utterance.new_steps(&text, true, false);
+                        obey(&app, &speech, &text, &moves, &mut utterance);
+                        utterance
+                    })
+                    .await
+                    .unwrap_or_default();
+                    continue;
+                }
+            };
             if is_final {
+                deadline = None;
                 last_partial.clear();
             } else {
                 if transcript == last_partial {
                     continue;
                 }
                 last_partial = transcript.clone();
+                deadline = settle.map(|s| tokio::time::Instant::now() + s);
             }
             let app_clone = det_app.clone();
+            let speech = det_speech.clone();
             utterance = tokio::task::spawn_blocking(move || {
                 log::info!(
                     "[LAT] worker start t={} final={is_final} {:?}",
@@ -373,18 +408,23 @@ pub async fn start_transcription(
                 );
                 let named = run_direct_detection(&app_clone, &transcript, is_final, &mut utterance);
                 let steps = utterance.new_steps(&transcript, is_final, named == Named::New);
-                if named == Named::New || !steps.is_empty() {
+                if named == Named::New {
                     crate::finder::preacher_commanded();
                 }
-                for by in &steps {
-                    log::info!("[VOICE] step {by}");
-                    let _ = app_clone.emit("voice_step", by);
+                obey(&app_clone, &speech, &transcript, &steps, &mut utterance);
+                if utterance.calls_media(&transcript) {
+                    log::info!("[VOICE] the media team was called");
+                    crate::finder::look_again(&speech);
+                    let _ = app_clone.emit("media_called", ());
+                }
+                if utterance.opened {
+                    close_opened_chapter(&app_clone);
                 }
                 open_chapter_soon(&app_clone, &transcript);
                 if !is_final {
                     return utterance;
                 }
-                if named != Named::Nothing || !steps.is_empty() {
+                if named != Named::Nothing || utterance.moved() {
                     log::info!("[DET-SEMANTIC] Skipped — utterance is a spoken reference or command");
                 } else if !check_reading_mode(&app_clone, &transcript) && !only_directions(&transcript) {
                     run_semantic_detection(&app_clone, &transcript);
@@ -395,11 +435,6 @@ pub async fn start_transcription(
             .unwrap_or_default();
         }
     });
-
-    let speech = crate::finder::Speech::default();
-    if let Some(finder) = rhema_api::VerseFinder::new(gemini_key.as_deref().unwrap_or_default()) {
-        crate::finder::start(app.clone(), finder, speech.clone(), evt_active.clone());
-    }
 
     let detect_sent_evt = detect_sent.clone();
     let detect_dropped_evt = detect_dropped.clone();
@@ -531,7 +566,17 @@ enum Named {
 /// Point reading mode at the verse on screen, loading its chapter if needed.
 fn follow(app: &AppHandle, book: i32, chapter: i32, verse: i32) {
     let reading: State<'_, Mutex<rhema_detection::ReadingMode>> = app.state();
-    if reading.lock().is_ok_and(|mut rm| rm.follow(book, chapter, verse)) {
+    let heard_as = |name: &str| {
+        let detector: State<'_, Mutex<rhema_detection::DirectDetector>> = app.state();
+        if let Ok(mut d) = detector.lock() {
+            d.follow(book, name, chapter);
+        };
+    };
+    let loaded = reading.lock().ok().and_then(|mut rm| {
+        rm.follow(book, chapter, verse).then(|| rm.current_book_name().to_string())
+    });
+    if let Some(name) = loaded {
+        heard_as(&name);
         return;
     }
     let managed: State<'_, Mutex<AppState>> = app.state();
@@ -544,9 +589,103 @@ fn follow(app: &AppHandle, book: i32, chapter: i32, verse: i32) {
             .unwrap_or_default()
     };
     let Some(name) = verses.first().map(|v| v.book_name.clone()) else { return };
+    heard_as(&name);
     let verses = verses.into_iter().map(|v| (v.verse, v.text)).collect();
     if let Ok(mut rm) = reading.lock() {
         rm.start(book, &name, chapter, verse, verses);
+    };
+}
+
+/// Carry out spoken directions, starting from the verse on screen.
+fn obey(
+    app: &AppHandle,
+    speech: &crate::finder::Speech,
+    transcript: &str,
+    moves: &[rhema_detection::Move],
+    utterance: &mut rhema_detection::Utterance,
+) {
+    use rhema_detection::Move;
+    if moves.is_empty() {
+        return;
+    }
+    crate::finder::preacher_commanded();
+    if let Ok(mut s) = speech.lock() {
+        s.obeyed();
+    }
+    for go in moves {
+        log::info!("[VOICE] {go:?}");
+        match go {
+            // The interface steps by itself, just as its own buttons do.
+            Move::Verses(by @ (1 | -1)) => {
+                let _ = app.emit("voice_step", by);
+            }
+            go => travel(app, *go, transcript, utterance),
+        }
+    }
+}
+
+/// Jump to where `go` leads and show it.
+fn travel(app: &AppHandle, go: rhema_detection::Move, transcript: &str, utterance: &mut rhema_detection::Utterance) {
+    use rhema_detection::Move;
+    let shown = {
+        let reading: State<'_, Mutex<rhema_detection::ReadingMode>> = app.state();
+        let Ok(rm) = reading.lock() else { return };
+        rm.position()
+    };
+    // "The last verse in Genesis chapter 22" names its own place.
+    let (named, whole_book) = {
+        let detector: State<'_, Mutex<rhema_detection::DirectDetector>> = app.state();
+        let Ok(d) = detector.lock() else { return };
+        let book = d.mentioned_books(transcript).last().copied();
+        let chapter = rhema_detection::names_chapter(transcript) || d.open_chapter().is_some();
+        match (d.current_chapter(), book) {
+            (Some((b, c)), _) if chapter => (Some((b, c, 1)), false),
+            (_, Some(b)) => (Some((b, 1, 1)), true),
+            _ => (None, false),
+        }
+    };
+    let ends = matches!(go, Move::FirstVerse | Move::LastVerse(_) | Move::FirstChapter | Move::LastChapter);
+    let from = if ends { named.or(shown) } else { shown };
+    utterance.opened |= ends && named.is_some();
+    let Some((book, chapter, verse)) =
+        from.and_then(|from| rhema_detection::land(go, from, whole_book && named.is_some()))
+    else {
+        return;
+    };
+    let found = {
+        let managed: State<'_, Mutex<AppState>> = app.state();
+        let Ok(state) = managed.lock() else { return };
+        let verses = state
+            .bible_db
+            .as_ref()
+            .and_then(|db| db.get_chapter(state.active_translation_id, book, chapter).ok())
+            .unwrap_or_default();
+        // Some versions end a chapter a verse earlier.
+        let last = verses.iter().map(|v| v.verse).max().unwrap_or(0);
+        verses.into_iter().find(|v| v.verse == verse.min(last))
+    };
+    let Some(v) = found else { return };
+    follow(app, book, chapter, v.verse);
+    let _ = app.emit(
+        "reading_mode_verse",
+        rhema_detection::ReadingAdvance {
+            book_number: book,
+            reference: format!("{} {chapter}:{}", v.book_name, v.verse),
+            book_name: v.book_name,
+            chapter,
+            verse: v.verse,
+            verse_text: v.text,
+            confidence: 1.0,
+        },
+    );
+}
+
+/// "The last verse of Genesis 22" also reads as "Genesis 22", which would
+/// open the chapter at verse 1 a moment later.
+fn close_opened_chapter(app: &AppHandle) {
+    let detector: State<'_, Mutex<rhema_detection::DirectDetector>> = app.state();
+    if let Ok(mut d) = detector.lock() {
+        d.close_chapter();
     };
 }
 
