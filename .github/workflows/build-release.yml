@@ -57,8 +57,10 @@ jobs:
           fetch-depth: 0
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        # Pinned: 1.101 moved build folders, which breaks ort-sys.
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.100.1
           targets: ${{ matrix.target }}
 
       - name: Install Bun

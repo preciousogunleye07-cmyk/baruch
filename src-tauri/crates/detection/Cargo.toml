@@ -25,8 +25,10 @@ bytemuck = { version = "1", features = ["derive"], optional = true }
 # Dependencies only needed by the precompute binary
 env_logger = { version = "0.11", optional = true }
 
-# No prebuilt ONNX Runtime is linked on Intel Macs: load it only if installed.
-[target.'cfg(all(target_os = "macos", target_arch = "x86_64"))'.dependencies]
+# ONNX Runtime powers only the optional AI search, whose model is not shipped.
+# Intel Macs have no prebuilt copy, and on Windows linking it makes the app
+# need DirectML.dll to start, so both load it only if it is installed.
+[target.'cfg(any(windows, all(target_os = "macos", target_arch = "x86_64")))'.dependencies]
 ort = { version = "2.0.0-rc.12", optional = true, features = ["load-dynamic"] }
 
 [features]
