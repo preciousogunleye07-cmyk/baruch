@@ -1,3 +1,4 @@
+mod browser_listening;
 mod commands;
 mod events;
 mod memstats;
@@ -35,7 +36,9 @@ pub fn run() {
         if let [_, flag, model, wav] = args.as_slice() {
             if flag == "--check-speech" {
                 let result = commands::stt::check_speech(model, wav);
-                println!("{result:?}");
+                if let Err(e) = &result {
+                    println!("{e}");
+                }
                 std::process::exit(i32::from(result.is_err()));
             }
         }
@@ -109,6 +112,7 @@ pub fn run() {
         .manage(Mutex::new(commands::remote::OscRuntime::new()))
         .manage(Mutex::new(commands::remote::HttpRuntime::new()))
         .manage(rhema_api::SharedOverlay::default())
+        .manage(rhema_api::Hearing::default())
         .invoke_handler(tauri::generate_handler![
             commands::bible::list_translations,
             commands::bible::list_books,
@@ -161,8 +165,9 @@ pub fn run() {
 
             // OBS browser-source overlay, on this computer only.
             let overlay = app.state::<rhema_api::SharedOverlay>().inner().clone();
+            let hearing = app.state::<rhema_api::Hearing>().inner().clone();
             tauri::async_runtime::spawn(async move {
-                match rhema_api::start_overlay_server(rhema_api::OVERLAY_PORT, overlay).await {
+                match rhema_api::start_overlay_server(rhema_api::OVERLAY_PORT, overlay, hearing).await {
                     Ok(port) => log::info!("OBS overlay at http://localhost:{port}"),
                     Err(e) => log::warn!("OBS overlay not started: {e}"),
                 }

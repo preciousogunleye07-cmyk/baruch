@@ -3,7 +3,7 @@ import { load, type Store } from "@tauri-apps/plugin-store"
 
 import type { CloudKey, CloudServiceId } from "@/lib/cloud-services"
 
-type SttProvider = "deepgram" | "whisper" | "cloud"
+type SttProvider = "browser" | "deepgram" | "whisper" | "cloud"
 type CloudKeys = Partial<Record<CloudServiceId, CloudKey>>
 
 interface SettingsState {
@@ -44,7 +44,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   confidenceThreshold: 0.8,
   cooldownMs: 2500,
   onboardingComplete: false,
-  sttProvider: "deepgram",
+  sttProvider: "browser",
   cloudService: "groq",
   cloudKeys: {},
 
@@ -101,6 +101,10 @@ export function hydrateSettings(): Promise<void> {
         if (value !== undefined && value !== null) {
           ;(patch as Record<string, unknown>)[key] = value
         }
+      }
+      // Deepgram was once the starting choice, so without a key nobody picked it.
+      if (patch.sttProvider === "deepgram" && !patch.deepgramApiKey) {
+        patch.sttProvider = "browser"
       }
       if (Object.keys(patch).length > 0) {
         useSettingsStore.setState(patch)

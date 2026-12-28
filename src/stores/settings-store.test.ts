@@ -65,6 +65,15 @@ describe("settings store", () => {
     expect(after.autoMode).toBe(before.autoMode)
   })
 
+  it("starts with free listening unless a Deepgram key was saved", async () => {
+    mockGet.mockImplementation(async (key: string) =>
+      key === "sttProvider" ? "deepgram" : null
+    )
+    const { hydrateSettings, useSettingsStore } = await import("./settings-store")
+    await hydrateSettings()
+    expect(useSettingsStore.getState().sttProvider).toBe("browser")
+  })
+
   it("a setter call after hydration writes the full snapshot to disk", async () => {
     mockGet.mockResolvedValue(null)
 

@@ -130,7 +130,9 @@ describe("use-transcription", () => {
       mockInvoke.mockRejectedValue(
         "No Deepgram API key provided. Set it in Settings or via DEEPGRAM_API_KEY env var."
       )
-      const { useTranscriptStore, transcriptionActions } = await loadModules()
+      const { useTranscriptStore, useSettingsStore, transcriptionActions } =
+        await loadModules()
+      useSettingsStore.setState({ sttProvider: "deepgram", deepgramApiKey: null })
       const onMissingApiKey = vi.fn()
 
       await transcriptionActions.start(onMissingApiKey)

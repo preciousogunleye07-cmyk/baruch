@@ -118,7 +118,8 @@ function KeyForm({ service }: { service: ServiceId }) {
 
 export function ListeningSection() {
   const { sttProvider, setSttProvider, cloudService, setCloudService } = useSettingsStore()
-  const online = sttProvider !== "whisper"
+  const choice =
+    sttProvider === "browser" || sttProvider === "whisper" ? sttProvider : "key"
   const service: ServiceId = sttProvider === "deepgram" ? "deepgram" : cloudService
 
   const pickService = (id: ServiceId) => {
@@ -130,29 +131,47 @@ export function ListeningSection() {
   return (
     <div className="flex flex-col gap-5">
       <RadioGroup
-        value={online ? "online" : "offline"}
-        onValueChange={(v) => (v === "offline" ? setSttProvider("whisper") : pickService(cloudService))}
+        value={choice}
+        onValueChange={(v) =>
+          v === "key" ? pickService(cloudService) : setSttProvider(v as "browser" | "whisper")
+        }
         className="gap-3"
       >
         <label className={CHOICE}>
-          <RadioGroupItem value="offline" className="mt-0.5" />
+          <RadioGroupItem value="browser" className="mt-0.5" />
+          <span className="text-sm">
+            <span className="block font-medium">Online with Chrome, no key</span>
+            <span className="text-muted-foreground">
+              Free, and light on your computer. Opens a Chrome tab that must stay open.
+            </span>
+          </span>
+        </label>
+        <label className={CHOICE}>
+          <RadioGroupItem value="whisper" className="mt-0.5" />
           <span className="text-sm">
             <span className="block font-medium">Offline, on this computer</span>
             <span className="text-muted-foreground">Free. Needs one download, then no internet.</span>
           </span>
         </label>
         <label className={CHOICE}>
-          <RadioGroupItem value="online" className="mt-0.5" />
+          <RadioGroupItem value="key" className="mt-0.5" />
           <span className="text-sm">
             <span className="block font-medium">Online, with your own API key</span>
             <span className="text-muted-foreground">
-              Easier on an older laptop. The service may charge you.
+              For Deepgram, Groq, OpenAI and others. The service may charge you.
             </span>
           </span>
         </label>
       </RadioGroup>
 
-      {online ? (
+      {choice === "browser" && (
+        <p className="text-sm text-muted-foreground">
+          Needs Google Chrome and the internet. Chrome uses the microphone chosen in its own
+          settings and sends the sound to Google to turn it into words.
+        </p>
+      )}
+      {choice === "whisper" && <WhisperModels />}
+      {choice === "key" && (
         <>
           <div className="flex flex-col gap-1.5">
             <label htmlFor="listening-service" className="text-sm">
@@ -174,8 +193,6 @@ export function ListeningSection() {
           </div>
           <KeyForm key={service} service={service} />
         </>
-      ) : (
-        <WhisperModels />
       )}
     </div>
   )

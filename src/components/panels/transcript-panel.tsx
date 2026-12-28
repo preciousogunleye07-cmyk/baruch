@@ -63,10 +63,13 @@ export function TranscriptPanel() {
   } = useTranscription({ onMissingApiKey })
   const hasPartial = useTranscriptStore((s) => s.currentPartial.length > 0)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const listeningInChrome = useSettingsStore((s) => s.sttProvider === "browser")
   const keyService = useSettingsStore((s) => missingKeyFor(s) ?? "Online")
   const source = useSettingsStore((s) =>
     s.sttProvider === "whisper"
       ? "Offline"
+      : s.sttProvider === "browser"
+        ? "Chrome, free"
       : s.sttProvider === "deepgram"
         ? "Deepgram"
         : CLOUD_SERVICES[s.cloudService].name
@@ -257,7 +260,9 @@ export function TranscriptPanel() {
         {segments.length === 0 && !hasPartial && (
           <p className="text-sm text-muted-foreground">
             {isTranscribing
-              ? "Waiting for the first words."
+              ? listeningInChrome
+                ? "Baruch opened a tab in Chrome. Allow the microphone there and keep the tab open."
+                : "Waiting for the first words."
               : "Start listening and the pastor’s words appear here."}
           </p>
         )}

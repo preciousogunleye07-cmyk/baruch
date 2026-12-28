@@ -26,6 +26,8 @@ pub enum TranscriptEvent {
     Error(String),
     Connected,
     Disconnected,
+    /// Offline listening is slower than the speaker; old audio was skipped.
+    Behind,
 }
 
 #[derive(Debug, Clone)]

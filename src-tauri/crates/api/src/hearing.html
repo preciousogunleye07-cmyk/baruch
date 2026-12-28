@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Baruch is listening</title>
+<style>
+:root{color-scheme:dark}
+body{margin:0;min-height:100vh;background:#1b1015;color:#fbf1ee;font:1.0625rem/1.6 system-ui,sans-serif;display:grid;place-items:center}
+main{box-sizing:border-box;width:min(40rem,100%);padding:2rem}
+h1{font-size:1.75rem;line-height:1.25;margin:0 0 .5rem}
+p{margin:0 0 1rem;color:#d9c3c2}
+#words{min-height:6.5rem;margin:1.5rem 0;padding:1.25rem;border:1px solid #4a333b;border-radius:.625rem;font-size:1.25rem;color:#fbf1ee}
+label{display:grid;gap:.375rem;max-width:18rem}
+select,button{font:inherit;padding:.625rem .75rem;border-radius:.5rem;border:1px solid #4a333b;background:#2a1a21;color:inherit}
+button{background:#ff8a6b;color:#26100a;border:0;font-weight:600;cursor:pointer}
+:focus-visible{outline:2px solid #ff8a6b;outline-offset:2px}
+</style>
+<main>
+  <h1 id="title" role="status">Starting…</h1>
+  <p id="hint">If Chrome asks to use the microphone, choose Allow.</p>
+  <button id="again" hidden>Try again</button>
+  <div id="words" aria-live="off"></div>
+  <label>English spoken
+    <select id="lang">
+      <option value="en-NG">Nigeria</option><option value="en-GH">Ghana</option><option value="en-KE">Kenya</option>
+      <option value="en-TZ">Tanzania</option><option value="en-ZA">South Africa</option><option value="en-GB">United Kingdom</option>
+      <option value="en-US">United States</option><option value="en-IN">India</option><option value="en-PH">Philippines</option>
+      <option value="en-AU">Australia</option><option value="en-CA">Canada</option>
+    </select>
+  </label>
+</main>
+<script>
+const $ = id => document.getElementById(id)
+const key = new URLSearchParams(location.search).get("key") || ""
+const url = path => `/listen/${path}?key=${encodeURIComponent(key)}`
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition
+let running = false, over = false, fails = 0, rec = null
+
+const show = (title, hint, again = false) => { $("title").textContent = title; $("hint").textContent = hint; $("again").hidden = !again }
+const store = v => { try { if (v) localStorage.lang = v; return localStorage.lang } catch { return null } }
+
+// One request at a time, so words arrive in order. Older partials are skipped.
+let queue = [], sending = false
+async function tell(kind, text) {
+  if (kind === "partial") queue = queue.filter(m => m.kind !== "partial")
+  queue.push({ kind, text })
+  if (sending) return
+  sending = true
+  while (queue.length) {
+    try {
+      const r = await fetch(url("heard"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(queue.shift()) })
+      if (r.status === 410) finish()
+    } catch { finish() }
+  }
+  sending = false
+}
+
+function finish() {
+  if (over) return
+  over = true; queue = []
+  if (rec) rec.abort()
+  show("Baruch stopped listening", "You can close this tab. Start listening in Baruch to open a new one.")
+}
+
+function problem(title, hint) { running = false; show(title, hint, true); tell("problem", `${title}. ${hint}`) }
+
+function start() {
+  running = true
+  rec = new Recognition()
+  const mine = rec
+  let heardSomething = false
+  Object.assign(rec, { continuous: true, interimResults: true, lang: $("lang").value })
+  rec.onstart = () => { show("Baruch is listening", "Keep this tab open. Go back to Baruch to see the verses."); tell("ready") }
+  rec.onresult = e => {
+    heardSomething = true; fails = 0
+    let partial = ""
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const words = e.results[i][0].transcript.trim()
+      if (!words) continue
+      if (e.results[i].isFinal) tell("final", words)
+      else partial += ` ${words}`
+      $("words").textContent = words
+    }
+    if (partial) tell("partial", partial.trim())
+  }
+  rec.onerror = e => {
+    if (e.error === "not-allowed" || e.error === "service-not-allowed")
+      problem("Chrome can’t use the microphone", "Click the icon beside the address, allow the microphone, then try again.")
+    else if (e.error === "audio-capture")
+      problem("No microphone found", "Plug one in, choose it in Chrome’s settings, then try again.")
+    else if (e.error === "language-not-supported") { $("lang").value = "en-US" }
+    else if (e.error === "network" && ++fails === 3) tell("problem", "Chrome lost its internet connection. It keeps trying.")
+  }
+  // Chrome ends every session after a minute or so, and after silence.
+  rec.onend = () => {
+    if (over || !running || rec !== mine) return
+    if (fails) show("Trying to reconnect…", "Chrome needs the internet to listen.")
+    setTimeout(() => { if (!over && running && rec === mine) start() }, heardSomething ? 0 : Math.min(250 * 2 ** fails, 4000))
+  }
+  rec.start()
+}
+
+async function watchBaruch() {
+  while (!over) {
+    try { if ((await fetch(url("wait"))).status === 410) finish() } catch { finish() }
+  }
+}
+
+if ([...$("lang").options].some(o => o.value === store())) $("lang").value = store()
+$("lang").onchange = () => { store($("lang").value); if (running) { rec.onend = null; rec.abort(); start() } }
+$("again").onclick = () => { fails = 0; start() }
+if (Recognition) { start(); watchBaruch() }
+else problem("This browser can’t listen", "Copy this page’s address and open it in Google Chrome.")
+</script>
+</html>

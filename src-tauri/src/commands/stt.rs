@@ -88,9 +88,7 @@ pub async fn start_transcription(
                     .to_string()
             })?;
 
-            let parallelism = std::thread::available_parallelism()
-                .map_or(4, usize::from);
-            let n_threads = i32::try_from(parallelism / 2).unwrap_or(2).max(1);
+            let n_threads = whisper_threads();
 
             log::info!(
                 "Starting Whisper transcription: model={}, threads={n_threads}, device_id={device_id:?}",
@@ -114,6 +112,10 @@ pub async fn start_transcription(
             log::info!("Starting online transcription: model={}, device_id={device_id:?}", config.model);
             Box::new(CloudClient::new(config))
         }
+        "browser" => Box::new(crate::browser_listening::BrowserListening::new(
+            app.clone(),
+            app.state::<rhema_api::Hearing>().inner().clone(),
+        )),
         _ => {
             // Deepgram (default)
             let resolved_api_key = if api_key.is_empty() {
@@ -477,6 +479,9 @@ pub async fn start_transcription(
                 TranscriptEvent::Connected => {
                     log::info!("[STT] Connected");
                     let _ = event_app.emit("stt_connected", ());
+                }
+                TranscriptEvent::Behind => {
+                    let _ = event_app.emit("stt_behind", ());
                 }
                 TranscriptEvent::Disconnected => {
                     log::warn!("[STT] Disconnected");
@@ -1038,16 +1043,43 @@ pub async fn check_cloud_key(base_url: String, model: String, api_key: String) -
     client.transcribe(&[0; 16_000]).await.map(|_| ()).map_err(|e| e.message)
 }
 
-/// `Baruch --check-speech MODEL WAV` prints what the offline engine hears.
-/// The release build runs it, so a speech engine that crashes never ships.
+/// `Baruch --check-speech MODEL WAV` plays a recording through offline
+/// listening at normal speed, in 10 ms pieces as Windows does, and prints
+/// when each word came out. The release build runs it, so a speech engine
+/// that crashes or falls behind never ships.
 #[cfg(feature = "whisper")]
-pub fn check_speech(model: &str, wav: &str) -> Result<String, String> {
+pub fn check_speech(model: &str, wav: &str) -> Result<(), String> {
     let bytes = std::fs::read(wav).map_err(|e| e.to_string())?;
     let data = bytes.windows(4).position(|w| w == b"data").ok_or("not a WAV file")? + 8;
     let audio: Vec<i16> = bytes[data..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
-    let threads = std::thread::available_parallelism().map_or(4, usize::from) / 2;
-    let mut engine = rhema_stt::whisper::Engine::load(model.as_ref(), None, i32::try_from(threads).unwrap_or(2))?;
+    println!("{} ms of speech, {} threads", audio.len() / 16, whisper_threads());
+
+    let provider = rhema_stt::WhisperProvider::new(model.into(), None, whisper_threads());
+    let (audio_tx, audio_rx) = crossbeam_channel::bounded(1000);
+    let (event_tx, mut event_rx) = tokio::sync::mpsc::channel(64);
     let start = Instant::now();
-    let (text, _, _) = engine.transcribe(&audio)?;
-    Ok(format!("{} ms of speech in {} ms: {text}", audio.len() / 16, start.elapsed().as_millis()))
+    std::thread::spawn(move || {
+        for (i, piece) in audio.chunks(160).enumerate() {
+            let due = Duration::from_millis(10 * i as u64);
+            std::thread::sleep(due.saturating_sub(start.elapsed()));
+            let _ = audio_tx.try_send(piece.to_vec());
+        }
+    });
+    tauri::async_runtime::block_on(async move {
+        let running = tauri::async_runtime::spawn(async move { provider.start(audio_rx, event_tx).await });
+        while let Some(event) = event_rx.recv().await {
+            println!("{} ms {event:?}", start.elapsed().as_millis());
+            if let TranscriptEvent::Error(e) = event {
+                return Err(e);
+            }
+        }
+        running.await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+    })
+}
+
+/// Half the processor's threads, which is one for each real core.
+#[cfg(feature = "whisper")]
+fn whisper_threads() -> i32 {
+    let threads = std::thread::available_parallelism().map_or(4, usize::from);
+    i32::try_from(threads / 2).unwrap_or(4).clamp(2, 8)
 }

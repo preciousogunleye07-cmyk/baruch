@@ -5,6 +5,7 @@ import { useAudioStore } from "@/stores/audio-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
 import { listeningArgs, missingKeyFor } from "@/lib/cloud-services"
+import { openSettings } from "@/lib/settings-dialog"
 import { mark } from "@/lib/latency-marks"
 import { useTauriEvent } from "./use-tauri-event"
 
@@ -79,6 +80,15 @@ export function useTranscription(options?: UseTranscriptionOptions) {
   useTauriEvent<string>("stt_error", (msg) => {
     useTranscriptStore.getState().setConnectionStatus("error")
     toast.error("Listening stopped working", { description: msg, id: "stt-error" })
+  })
+
+  useTauriEvent("stt_behind", () => {
+    toast.warning("This computer can’t keep up", {
+      id: "stt-behind",
+      description: "Use a faster offline version, or listen online with Chrome.",
+      duration: 12_000,
+      action: { label: "Change", onClick: () => openSettings("speech") },
+    })
   })
 
   // Audio source lifecycle: when the OS device disappears (mic unplugged,

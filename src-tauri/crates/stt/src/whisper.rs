@@ -15,7 +15,7 @@ use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextPar
 use crate::error::SttError;
 use crate::keyterms::SERMON_PROMPT;
 use crate::provider::SttProvider;
-use crate::segment::split_speech;
+use crate::segment::{split_speech, Desk, Work};
 use crate::types::{TranscriptEvent, Word};
 
 /// Convert i16 PCM samples to f32 in [-1.0, 1.0] range.
@@ -106,7 +106,6 @@ impl std::fmt::Debug for WhisperProvider {
 
 #[async_trait::async_trait]
 impl SttProvider for WhisperProvider {
-    #[expect(clippy::too_many_lines, reason = "spawns two blocking tasks with setup; splitting would obscure the pipeline flow")]
     async fn start(
         &self,
         audio_rx: Receiver<Vec<i16>>,
@@ -126,68 +125,26 @@ impl SttProvider for WhisperProvider {
         let n_threads = self.n_threads;
         let cancelled = self.cancelled.clone();
 
-        let (inference_tx, mut inference_rx) = mpsc::channel::<Vec<i16>>(4);
+        let desk = Arc::new(Desk::default());
 
-        // ── Task 1: VAD + audio accumulation ─────────────────────────────
-        let vad_cancelled = cancelled.clone();
-        let vad_event_tx = event_tx.clone();
-        let vad_handle = tokio::task::spawn_blocking(move || {
-            split_speech(&audio_rx, &inference_tx, &vad_event_tx, &vad_cancelled);
+        let (split_desk, split_events) = (desk.clone(), event_tx.clone());
+        let splitter = tokio::task::spawn_blocking(move || {
+            split_speech(&audio_rx, &*split_desk, &split_events, &cancelled);
+            split_desk.close();
         });
 
-        // ── Task 2: Whisper inference ────────────────────────────────────
-        let inf_cancelled = cancelled.clone();
-        let inf_event_tx = event_tx.clone();
-        let inf_handle = tokio::task::spawn_blocking(move || {
-            let mut engine = match Engine::load(&model_path, language, n_threads) {
-                Ok(engine) => engine,
-                Err(e) => {
-                    log::error!("[Whisper] {e}");
-                    let _ = inf_event_tx.blocking_send(TranscriptEvent::Error(e));
-                    return;
-                }
-            };
-
-            log::info!("[Whisper] Model loaded, ready for inference");
-
-            while let Some(audio_i16) = inference_rx.blocking_recv() {
-                if inf_cancelled.load(Ordering::SeqCst) {
-                    break;
-                }
-
-                let start = std::time::Instant::now();
-                let (text, words, confidence) = match engine.transcribe(&audio_i16) {
-                    Ok(result) => result,
-                    Err(e) => {
-                        log::error!("[Whisper] {e}");
-                        let _ = inf_event_tx.blocking_send(TranscriptEvent::Error(e));
-                        continue;
-                    }
-                };
-                let elapsed = start.elapsed();
-
-                #[expect(clippy::cast_precision_loss, reason = "audio sample count fits in f64")]
-                let audio_duration_s = audio_i16.len() as f64 / 16_000.0;
-                log::info!(
-                    "[Whisper] Transcribed {audio_duration_s:.1}s audio in {elapsed:.1?}: \"{text}\""
-                );
-
-                if !text.is_empty() {
-                    let _ = inf_event_tx.blocking_send(TranscriptEvent::Final {
-                        transcript: text,
-                        words,
-                        confidence,
-                        speech_final: true,
-                    });
-                }
-
-                let _ = inf_event_tx.blocking_send(TranscriptEvent::UtteranceEnd);
+        let events = event_tx.clone();
+        let listener = tokio::task::spawn_blocking(move || {
+            let result = Engine::load(&model_path, language, n_threads)
+                .and_then(|mut engine| listen(&mut engine, &desk, &events));
+            if let Err(e) = result {
+                log::error!("[Whisper] {e}");
+                let _ = events.blocking_send(TranscriptEvent::Error(e));
             }
-
-            log::info!("[Whisper] Inference task exiting");
+            desk.close();
         });
 
-        let _ = tokio::join!(vad_handle, inf_handle);
+        let _ = tokio::join!(splitter, listener);
         let _ = event_tx.send(TranscriptEvent::Disconnected).await;
 
         Ok(())
@@ -200,6 +157,41 @@ impl SttProvider for WhisperProvider {
     fn name(&self) -> &'static str {
         "whisper"
     }
+}
+
+/// Transcribes until the audio ends. While someone is still speaking it shows
+/// the words so far, so a verse can appear before the sentence is over.
+fn listen(engine: &mut Engine, desk: &Desk, events: &mpsc::Sender<TranscriptEvent>) -> Result<(), String> {
+    log::info!("[Whisper] Model loaded, ready to listen");
+    let mut seen = 0;
+    while let Some(work) = desk.next(seen) {
+        let (audio, finished) = match work {
+            Work::Phrase(audio) => (audio, true),
+            Work::SoFar(audio) => (audio, false),
+        };
+        let start = std::time::Instant::now();
+        let (transcript, words, confidence) = engine.transcribe(&audio)?;
+        log::info!(
+            "[Whisper] {} ms of speech in {} ms, finished={finished}",
+            audio.len() / 16,
+            start.elapsed().as_millis()
+        );
+        seen = if finished { 0 } else { audio.len() };
+        if desk.fell_behind() {
+            let _ = events.blocking_send(TranscriptEvent::Behind);
+        }
+        if !transcript.is_empty() {
+            let _ = events.blocking_send(if finished {
+                TranscriptEvent::Final { transcript, words, confidence, speech_final: true }
+            } else {
+                TranscriptEvent::Partial { transcript, words }
+            });
+        }
+        if finished {
+            let _ = events.blocking_send(TranscriptEvent::UtteranceEnd);
+        }
+    }
+    Ok(())
 }
 
 /// A loaded Whisper model, ready to turn speech into text.
@@ -245,8 +237,13 @@ impl Engine {
         params.set_print_progress(false);
         params.set_print_special(false);
         params.set_print_realtime(false);
-        params.set_single_segment(false);
-        params.set_token_timestamps(true);
+        params.set_single_segment(true);
+        params.set_no_context(true);
+        params.set_no_timestamps(true);
+        // Never start again with other settings: on unclear speech Whisper
+        // would do the same phrase up to six times over.
+        params.set_temperature_inc(0.0);
+        params.set_max_tokens(100);
         params.set_no_speech_thold(0.6);
         params.set_suppress_blank(true);
         params.set_suppress_nst(true);
