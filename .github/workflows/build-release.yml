@@ -255,6 +255,36 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # After the upload, so a failure here never throws the installer away.
+      - name: Check that the app starts
+        shell: bash
+        run: |
+          DIR="src-tauri/target/${{ matrix.target }}/release"
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            APP="$DIR/bundle/macos/Baruch.app/Contents/MacOS/Baruch"
+            lipo -archs "$APP"
+            otool -l "$APP" | grep -A4 LC_BUILD_VERSION
+            MIN=$(otool -l "$APP" | awk '/minos/{print $2; exit}')
+            [[ "$MIN" == 11.* ]] || { echo "::error::Needs macOS $MIN"; exit 1; }
+            otool -L "$APP"
+            codesign --verify --deep "$DIR/bundle/macos/Baruch.app"
+          elif [[ "$RUNNER_OS" == "Windows" ]]; then
+            APP="$DIR/Baruch.exe"
+          else
+            exit 0
+          fi
+          "$APP" > app.log 2>&1 &
+          PID=$!
+          for _ in $(seq 1 45); do
+            if curl -fsS http://localhost:7117/live; then
+              sleep 5
+              kill -0 $PID && { echo; echo "Baruch started and is serving the OBS overlay."; kill $PID; exit 0; }
+              break
+            fi
+            sleep 1
+          done
+          echo "::error::Baruch did not start"; tail -40 app.log; exit 1
+
   # =====================================================================
   # RELEASE
   # =====================================================================
