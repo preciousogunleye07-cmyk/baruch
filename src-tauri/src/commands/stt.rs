@@ -34,7 +34,7 @@ fn truncate_safe(s: &str, max_bytes: usize) -> &str {
     &s[..end]
 }
 use rhema_audio::{AudioConfig, AudioFrame};
-use rhema_stt::{DeepgramClient, SttConfig, SttProvider, TranscriptEvent};
+use rhema_stt::{CloudClient, CloudConfig, DeepgramClient, SttConfig, SttProvider, TranscriptEvent};
 
 /// Start the full audio-capture-to-transcription pipeline.
 ///
@@ -53,6 +53,8 @@ pub async fn start_transcription(
     device_id: Option<String>,
     gain: Option<f32>,
     provider: Option<String>,
+    base_url: Option<String>,
+    model: Option<String>,
 ) -> Result<(), String> {
     // ── 1. Guard: already running? ──────────────────────────────────────
     let (stt_active, audio_active, audio_test_active) = {
@@ -82,7 +84,7 @@ pub async fn start_transcription(
         #[cfg(feature = "whisper")]
         "whisper" => {
             let model_path = rhema_stt::models::find_model(&whisper_dirs(&app)).ok_or_else(|| {
-                "The offline speech model is not installed yet. Open Settings, then Speech, and install one."
+                "The offline speech model is not installed yet. Open Settings, then Listening, and install one."
                     .to_string()
             })?;
 
@@ -106,6 +108,11 @@ pub async fn start_transcription(
             return Err(
                 "Whisper support not compiled. Rebuild with --features whisper".into(),
             );
+        }
+        "cloud" => {
+            let config = CloudConfig::new(&base_url.unwrap_or_default(), &model.unwrap_or_default(), &api_key)?;
+            log::info!("Starting online transcription: model={}, device_id={device_id:?}", config.model);
+            Box::new(CloudClient::new(config))
         }
         _ => {
             // Deepgram (default)
@@ -983,14 +990,16 @@ pub struct WhisperModelStatus {
     #[serde(flatten)]
     model: rhema_stt::models::WhisperModel,
     installed: bool,
+    active: bool,
 }
 
 #[tauri::command]
 pub fn list_whisper_models(app: AppHandle) -> Vec<WhisperModelStatus> {
     let dirs = whisper_dirs(&app);
+    let active = rhema_stt::models::find_model(&dirs);
     rhema_stt::models::MODELS
         .iter()
-        .map(|m| WhisperModelStatus { model: *m, installed: dirs.iter().any(|d| d.join(m.file).is_file()) })
+        .map(|m| WhisperModelStatus { model: *m, installed: dirs.iter().any(|d| d.join(m.file).is_file()), active: active.as_ref().is_some_and(|p| p.ends_with(m.file)) })
         .collect()
 }
 
@@ -1011,5 +1020,34 @@ pub async fn download_whisper_model(app: AppHandle, id: String) -> Result<(), St
     })
     .await;
     BUSY.store(false, Ordering::SeqCst);
-    result.map(|_| ())
+    result.and_then(|_| rhema_stt::models::choose_model(&id, &dir))
+}
+
+/// Listen with an installed model from the next start.
+#[tauri::command]
+pub fn use_whisper_model(app: AppHandle, id: String) -> Result<(), String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("models").join("whisper");
+    rhema_stt::models::choose_model(&id, &dir)
+}
+
+/// Send one second of silence to an online service, to prove the key, the
+/// address and the model name before a service starts.
+#[tauri::command]
+pub async fn check_cloud_key(base_url: String, model: String, api_key: String) -> Result<(), String> {
+    let client = CloudClient::new(CloudConfig::new(&base_url, &model, &api_key)?);
+    client.transcribe(&[0; 16_000]).await.map(|_| ()).map_err(|e| e.message)
+}
+
+/// `Baruch --check-speech MODEL WAV` prints what the offline engine hears.
+/// The release build runs it, so a speech engine that crashes never ships.
+#[cfg(feature = "whisper")]
+pub fn check_speech(model: &str, wav: &str) -> Result<String, String> {
+    let bytes = std::fs::read(wav).map_err(|e| e.to_string())?;
+    let data = bytes.windows(4).position(|w| w == b"data").ok_or("not a WAV file")? + 8;
+    let audio: Vec<i16> = bytes[data..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+    let threads = std::thread::available_parallelism().map_or(4, usize::from) / 2;
+    let mut engine = rhema_stt::whisper::Engine::load(model.as_ref(), None, i32::try_from(threads).unwrap_or(2))?;
+    let start = Instant::now();
+    let (text, _, _) = engine.transcribe(&audio)?;
+    Ok(format!("{} ms of speech in {} ms: {text}", audio.len() / 16, start.elapsed().as_millis()))
 }

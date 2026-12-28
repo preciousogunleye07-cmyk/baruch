@@ -1,3 +1,12 @@
+/// Primes Whisper with Bible book names so accented names resolve to Scripture.
+/// Names only, never full references: Whisper can echo its prompt during
+/// silence, and an echoed "John 3:16" would put a verse on screen.
+pub(crate) const SERMON_PROMPT: &str = "Bible sermon in Nigerian English. Genesis, Exodus, Leviticus, \
+Deuteronomy, Joshua, Samuel, Chronicles, Nehemiah, Psalms, Proverbs, Ecclesiastes, Isaiah, \
+Jeremiah, Ezekiel, Hosea, Micah, Habakkuk, Zephaniah, Haggai, Zechariah, Malachi, Matthew, Mark, \
+Luke, John, Acts, Romans, Corinthians, Galatians, Ephesians, Philippians, Colossians, \
+Thessalonians, Timothy, Titus, Philemon, Hebrews, James, Peter, Jude, Revelation, chapter, verse.";
+
 /// Returns Bible book names, common abbreviations, spoken forms, and theological terms
 /// for use as Deepgram keyword boosting.
 #[allow(clippy::too_many_lines)]

@@ -81,6 +81,29 @@ describe("use-transcription", () => {
       )
     })
 
+    it("sends the chosen online service's key, model and address", async () => {
+      mockInvoke.mockResolvedValue(undefined)
+      const { useSettingsStore, transcriptionActions } = await loadModules()
+      useSettingsStore.setState({
+        sttProvider: "cloud",
+        cloudService: "openai",
+        cloudKeys: {
+          groq: { apiKey: "wrong", model: "x", baseUrl: "https://x" },
+          openai: { apiKey: "sk-1", model: "m", baseUrl: "https://api.openai.com/v1" },
+        },
+      })
+      await transcriptionActions.start()
+      expect(mockInvoke).toHaveBeenCalledWith(
+        "start_transcription",
+        expect.objectContaining({
+          provider: "cloud",
+          apiKey: "sk-1",
+          model: "m",
+          baseUrl: "https://api.openai.com/v1",
+        })
+      )
+    })
+
     it("sets connectionStatus to 'connecting' before invoke resolves and 'isTranscribing' after", async () => {
       let resolveInvoke: () => void = () => {}
       mockInvoke.mockReturnValue(

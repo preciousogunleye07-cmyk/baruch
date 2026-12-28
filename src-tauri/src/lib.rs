@@ -29,6 +29,17 @@ fn install_panic_hook() {
 #[expect(clippy::too_many_lines, reason = "app setup is inherently complex")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(feature = "whisper")]
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if let [_, flag, model, wav] = args.as_slice() {
+            if flag == "--check-speech" {
+                let result = commands::stt::check_speech(model, wav);
+                println!("{result:?}");
+                std::process::exit(i32::from(result.is_err()));
+            }
+        }
+    }
     // Load .env file — try src-tauri/.env first, then project root ../.env
     dotenvy::dotenv().ok();
     dotenvy::from_filename("../.env").ok();
@@ -87,6 +98,7 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_fs::init())
         .manage(Mutex::new(state::AppState::new()))
         .manage(Mutex::new(rhema_detection::DetectionPipeline::new()))
@@ -121,6 +133,8 @@ pub fn run() {
             commands::stt::stop_transcription,
             commands::stt::list_whisper_models,
             commands::stt::download_whisper_model,
+            commands::stt::use_whisper_model,
+            commands::stt::check_cloud_key,
             commands::broadcast::list_monitors,
             commands::broadcast::ensure_broadcast_window,
             commands::broadcast::open_broadcast_window,
@@ -138,6 +152,7 @@ pub fn run() {
             commands::remote::get_http_status,
             commands::remote::update_remote_status,
             commands::remote::update_overlay,
+            commands::diagnostics::app_info,
         ])
         .setup(|app| {
             use tauri::Manager;

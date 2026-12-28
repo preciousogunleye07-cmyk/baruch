@@ -7,31 +7,16 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
 
 use crossbeam_channel::Receiver;
 use tokio::sync::mpsc;
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState};
 
 use crate::error::SttError;
+use crate::keyterms::SERMON_PROMPT;
 use crate::provider::SttProvider;
+use crate::segment::split_speech;
 use crate::types::{TranscriptEvent, Word};
-
-/// Primes Whisper with Bible book names so accented names resolve to Scripture.
-/// Names only, never full references: Whisper can echo its prompt during
-/// silence, and an echoed "John 3:16" would put a verse on screen.
-const SERMON_PROMPT: &str = "Bible sermon in Nigerian English. Genesis, Exodus, Leviticus, \
-Deuteronomy, Joshua, Samuel, Chronicles, Nehemiah, Psalms, Proverbs, Ecclesiastes, Isaiah, \
-Jeremiah, Ezekiel, Hosea, Micah, Habakkuk, Zephaniah, Haggai, Zechariah, Malachi, Matthew, Mark, \
-Luke, John, Acts, Romans, Corinthians, Galatians, Ephesians, Philippians, Colossians, \
-Thessalonians, Timothy, Titus, Philemon, Hebrews, James, Peter, Jude, Revelation, chapter, verse.";
-
-/// Maximum audio buffer before force-flushing to inference (10 seconds at 16 kHz).
-const MAX_BUFFER_SAMPLES: usize = 16_000 * 10;
-
-/// Minimum audio buffer for inference (1.0 seconds).
-/// Whisper warns "input is too short" below 1s.
-const MIN_BUFFER_SAMPLES: usize = 16_000;
 
 /// Convert i16 PCM samples to f32 in [-1.0, 1.0] range.
 fn i16_to_f32(samples: &[i16]) -> Vec<f32> {
@@ -147,113 +132,18 @@ impl SttProvider for WhisperProvider {
         let vad_cancelled = cancelled.clone();
         let vad_event_tx = event_tx.clone();
         let vad_handle = tokio::task::spawn_blocking(move || {
-            use rhema_audio::{AudioFrame, Vad, VadConfig, VadTransition};
-
-            // Higher thresholds than default to avoid sending near-silence
-            // to Whisper (which causes hallucinations).
-            let vad_config = VadConfig {
-                silence_threshold: 0.01,
-                frame_threshold: 0.005,
-                min_voice_frames: 6,
-                ..VadConfig::default()
-            };
-            let mut vad = Vad::new(vad_config);
-            let mut audio_buffer: Vec<i16> = Vec::new();
-            let mut frames_seen: u64 = 0;
-
-            loop {
-                if vad_cancelled.load(Ordering::SeqCst) {
-                    if audio_buffer.len() >= MIN_BUFFER_SAMPLES {
-                        let _ = inference_tx.blocking_send(std::mem::take(&mut audio_buffer));
-                    }
-                    break;
-                }
-
-                match audio_rx.recv_timeout(Duration::from_millis(50)) {
-                    Ok(samples) => {
-                        let frame = AudioFrame { samples, timestamp_ms: 0 };
-                        let result = vad.process(&frame);
-
-                        if let Some(transition) = result.transition {
-                            match transition {
-                                VadTransition::SpeechStarted => {
-                                    let _ = vad_event_tx
-                                        .blocking_send(TranscriptEvent::SpeechStarted);
-                                }
-                                VadTransition::SpeechEnded => {
-                                    log::info!(
-                                        "[WHISPER] flush on SpeechEnded: audio_buffer={} samples ({:.1}s)",
-                                        audio_buffer.len(),
-                                        audio_buffer.len() as f64 / 16_000.0,
-                                    );
-                                    if audio_buffer.len() >= MIN_BUFFER_SAMPLES {
-                                        let _ = inference_tx
-                                            .blocking_send(std::mem::take(&mut audio_buffer));
-                                    } else {
-                                        audio_buffer.clear();
-                                    }
-                                }
-                            }
-                        }
-
-                        for frame in result.frames {
-                            audio_buffer.extend_from_slice(&frame.samples);
-                            frames_seen += 1;
-                        }
-
-                        if frames_seen.is_multiple_of(50) && !audio_buffer.is_empty() {
-                            log::debug!(
-                                "[WHISPER] audio_buffer={} samples ({:.1}s) frames_seen={frames_seen}",
-                                audio_buffer.len(),
-                                audio_buffer.len() as f64 / 16_000.0,
-                            );
-                        }
-
-                        if audio_buffer.len() >= MAX_BUFFER_SAMPLES {
-                            log::warn!(
-                                "[WHISPER] flush on MAX_BUFFER ({} samples / {:.1}s) — VAD never closed",
-                                audio_buffer.len(),
-                                audio_buffer.len() as f64 / 16_000.0,
-                            );
-                            let _ = inference_tx.blocking_send(std::mem::take(&mut audio_buffer));
-                        }
-                    }
-                    Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
-                    Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
-                        if audio_buffer.len() >= MIN_BUFFER_SAMPLES {
-                            let _ = inference_tx.blocking_send(std::mem::take(&mut audio_buffer));
-                        }
-                        break;
-                    }
-                }
-            }
+            split_speech(&audio_rx, &inference_tx, &vad_event_tx, &vad_cancelled);
         });
 
         // ── Task 2: Whisper inference ────────────────────────────────────
         let inf_cancelled = cancelled.clone();
         let inf_event_tx = event_tx.clone();
         let inf_handle = tokio::task::spawn_blocking(move || {
-            let ctx = match WhisperContext::new_with_params(
-                &model_path,
-                WhisperContextParameters::default(),
-            ) {
-                Ok(ctx) => ctx,
+            let mut engine = match Engine::load(&model_path, language, n_threads) {
+                Ok(engine) => engine,
                 Err(e) => {
-                    log::error!("[Whisper] Failed to load model: {e}");
-                    let _ = inf_event_tx.blocking_send(TranscriptEvent::Error(
-                        format!("Failed to load Whisper model: {e}"),
-                    ));
-                    return;
-                }
-            };
-
-            let mut state = match ctx.create_state() {
-                Ok(s) => s,
-                Err(e) => {
-                    log::error!("[Whisper] Failed to create state: {e}");
-                    let _ = inf_event_tx.blocking_send(TranscriptEvent::Error(
-                        format!("Failed to create Whisper state: {e}"),
-                    ));
+                    log::error!("[Whisper] {e}");
+                    let _ = inf_event_tx.blocking_send(TranscriptEvent::Error(e));
                     return;
                 }
             };
@@ -265,34 +155,16 @@ impl SttProvider for WhisperProvider {
                     break;
                 }
 
-                let audio_f32 = i16_to_f32(&audio_i16);
-
-                let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-                params.set_language(Some(
-                    language.as_deref().unwrap_or("en"),
-                ));
-                params.set_n_threads(n_threads);
-                params.set_initial_prompt(SERMON_PROMPT);
-                params.set_print_progress(false);
-                params.set_print_special(false);
-                params.set_print_realtime(false);
-                params.set_single_segment(false);
-                params.set_token_timestamps(true);
-                params.set_no_speech_thold(0.6);
-                params.set_suppress_blank(true);
-                params.set_suppress_nst(true);
-
                 let start = std::time::Instant::now();
-                if let Err(e) = state.full(params, &audio_f32) {
-                    log::error!("[Whisper] Inference error: {e}");
-                    let _ = inf_event_tx.blocking_send(TranscriptEvent::Error(
-                        format!("Whisper inference error: {e}"),
-                    ));
-                    continue;
-                }
+                let (text, words, confidence) = match engine.transcribe(&audio_i16) {
+                    Ok(result) => result,
+                    Err(e) => {
+                        log::error!("[Whisper] {e}");
+                        let _ = inf_event_tx.blocking_send(TranscriptEvent::Error(e));
+                        continue;
+                    }
+                };
                 let elapsed = start.elapsed();
-
-                let (text, words, confidence) = extract_segments(&state);
 
                 #[expect(clippy::cast_precision_loss, reason = "audio sample count fits in f64")]
                 let audio_duration_s = audio_i16.len() as f64 / 16_000.0;
@@ -328,4 +200,70 @@ impl SttProvider for WhisperProvider {
     fn name(&self) -> &'static str {
         "whisper"
     }
+}
+
+/// A loaded Whisper model, ready to turn speech into text.
+pub struct Engine {
+    state: WhisperState,
+    language: Option<String>,
+    n_threads: i32,
+}
+
+impl Engine {
+    /// # Errors
+    ///
+    /// Returns a message fit for the operator when this computer cannot run
+    /// the model or the file is damaged.
+    pub fn load(model_path: &std::path::Path, language: Option<String>, n_threads: i32) -> Result<Self, String> {
+        // The engine is compiled for these; without them it would crash the app.
+        #[cfg(target_arch = "x86_64")]
+        if !(std::is_x86_feature_detected!("avx2")
+            && std::is_x86_feature_detected!("fma")
+            && std::is_x86_feature_detected!("f16c")
+            && std::is_x86_feature_detected!("bmi2"))
+        {
+            return Err("This computer's processor is too old to listen offline. Use Cloud (Deepgram) in Settings.".into());
+        }
+        let mut params = WhisperContextParameters::default();
+        params.use_gpu(cfg!(all(target_os = "macos", target_arch = "aarch64")));
+        let state = WhisperContext::new_with_params(model_path, params)
+            .and_then(|ctx| ctx.create_state())
+            .map_err(|e| format!("Could not load the offline speech model: {e}"))?;
+        Ok(Self { state, language, n_threads: n_threads.max(1) })
+    }
+
+    /// Transcribe 16 kHz mono audio.
+    ///
+    /// # Errors
+    ///
+    /// Returns a message when the model fails on this audio.
+    pub fn transcribe(&mut self, audio: &[i16]) -> Result<(String, Vec<Word>, f64), String> {
+        let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+        params.set_language(Some(self.language.as_deref().unwrap_or("en")));
+        params.set_n_threads(self.n_threads);
+        params.set_initial_prompt(SERMON_PROMPT);
+        params.set_print_progress(false);
+        params.set_print_special(false);
+        params.set_print_realtime(false);
+        params.set_single_segment(false);
+        params.set_token_timestamps(true);
+        params.set_no_speech_thold(0.6);
+        params.set_suppress_blank(true);
+        params.set_suppress_nst(true);
+        if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            params.set_audio_ctx(audio_context(audio.len()));
+        }
+        self.state
+            .full(params, &i16_to_f32(audio))
+            .map_err(|e| format!("Offline listening failed: {e}"))?;
+        Ok(extract_segments(&self.state))
+    }
+}
+
+/// How much of Whisper's 30 second window to process, in 20 ms steps. Without
+/// a graphics chip, skipping the empty part makes short phrases much faster.
+/// Below 768 Whisper starts to repeat itself.
+fn audio_context(samples: usize) -> i32 {
+    let steps = samples / 320 + 128;
+    i32::try_from(steps.next_multiple_of(64).clamp(768, 1500)).unwrap_or(1500)
 }

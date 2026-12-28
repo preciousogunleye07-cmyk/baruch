@@ -15,13 +15,35 @@ pub struct WhisperModel {
 /// Best first: when several are installed, the first one found is used.
 pub const MODELS: &[WhisperModel] = &[
     WhisperModel { id: "turbo", file: "ggml-large-v3-turbo-q8_0.bin", label: "Best accuracy, for a strong computer", size_mb: 874 },
-    WhisperModel { id: "small", file: "ggml-small.en-q5_1.bin", label: "Lighter, for an ordinary laptop", size_mb: 190 },
+    WhisperModel { id: "small", file: "ggml-small.en-q5_1.bin", label: "Good accuracy, for a recent laptop", size_mb: 190 },
+    WhisperModel { id: "base", file: "ggml-base.en-q5_1.bin", label: "Fastest, for an older laptop", size_mb: 60 },
 ];
 
 const BASE_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main";
 
-/// The best installed model in any of `dirs`.
+/// File naming the model the operator chose, kept beside the models.
+const CHOICE: &str = "chosen-model.txt";
+
+/// Use this model from now on.
+///
+/// # Errors
+///
+/// Fails for an unknown id or when the folder cannot be written.
+pub fn choose_model(id: &str, dir: &Path) -> Result<(), String> {
+    let model = MODELS.iter().find(|m| m.id == id).ok_or("Unknown model")?;
+    std::fs::create_dir_all(dir)
+        .and_then(|()| std::fs::write(dir.join(CHOICE), model.id))
+        .map_err(|e| e.to_string())
+}
+
+/// The chosen model if it is installed, otherwise the best one in `dirs`.
 pub fn find_model(dirs: &[PathBuf]) -> Option<PathBuf> {
+    let chosen = dirs.iter().find_map(|d| std::fs::read_to_string(d.join(CHOICE)).ok());
+    if let Some(model) = MODELS.iter().find(|m| Some(m.id) == chosen.as_deref().map(str::trim)) {
+        if let Some(path) = dirs.iter().map(|d| d.join(model.file)).find(|p| p.is_file()) {
+            return Some(path);
+        }
+    }
     MODELS.iter().flat_map(|m| dirs.iter().map(move |d| d.join(m.file))).find(|p| p.is_file())
 }
 
@@ -94,7 +116,13 @@ mod tests {
         assert!(download_file(&serve(100, b"short").await, &dest, |_, _| {}).await.is_err());
         assert!(find_model(&[dir.clone()]).is_none());
         download_file(&serve(5, b"model").await, &dest, |_, _| {}).await.unwrap();
+        assert_eq!(find_model(&[dir.clone()]), Some(dest.clone()));
+        let base = dir.join(MODELS[2].file);
+        std::fs::write(&base, "x").unwrap();
         assert_eq!(find_model(&[dir.clone()]), Some(dest));
+        choose_model("base", &dir).unwrap();
+        assert_eq!(find_model(&[dir.clone()]), Some(base));
+        assert!(choose_model("nope", &dir).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

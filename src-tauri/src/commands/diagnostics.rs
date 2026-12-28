@@ -332,3 +332,24 @@ mod tests {
         );
     }
 }
+
+#[derive(serde::Serialize)]
+pub struct AppInfo {
+    version: &'static str,
+    platform: &'static str,
+}
+
+/// Version and platform key, for finding this computer's update. The web view
+/// cannot tell an Intel Mac from an Apple Silicon one.
+#[tauri::command]
+pub fn app_info() -> AppInfo {
+    AppInfo {
+        version: env!("CARGO_PKG_VERSION"),
+        platform: match (std::env::consts::OS, std::env::consts::ARCH) {
+            ("windows", _) => "windows",
+            ("macos", "aarch64") => "macArm",
+            ("macos", _) => "macIntel",
+            _ => "linux",
+        },
+    }
+}

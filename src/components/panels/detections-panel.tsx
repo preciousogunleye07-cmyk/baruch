@@ -1,20 +1,12 @@
-import { useEffect, useMemo } from "react"
-import { PanelHeader } from "@/components/ui/panel-header"
-import { ConfidenceDot } from "@/components/ui/confidence-dot"
+import { useEffect } from "react"
 import { Button } from "@/components/ui/button"
-import { PlayIcon, PlusIcon, XIcon } from "lucide-react"
-import { cn } from "@/lib/utils"
+import { XIcon } from "lucide-react"
 import { useDetection, detectionActions } from "@/hooks/use-detection"
 import { bibleActions } from "@/hooks/use-bible"
-import { useQueueStore, useBibleStore } from "@/stores"
+import { useBibleStore } from "@/stores"
 import { presentVerse } from "@/hooks/use-broadcast"
 import { mark } from "@/lib/latency-marks"
 import type { DetectionResult } from "@/types"
-
-const SOURCE_COLORS: Record<string, { text: string; label: string }> = {
-  direct: { text: "text-green-600", label: "Direct" },
-  semantic: { text: "text-indigo-300", label: "Semantic" },
-}
 
 function DetectionCard({ detection }: { detection: DetectionResult }) {
   const handlePresent = () => {
@@ -40,107 +32,39 @@ function DetectionCard({ detection }: { detection: DetectionResult }) {
   }
 
   return (
-    <div className="group border-b border-border p-3 last:border-0">
-      <div className="flex items-center gap-2">
-        <ConfidenceDot confidence={detection.confidence} />
-        <span className="flex-1 truncate text-sm font-semibold text-foreground">
-          {detection.verse_ref}
-        </span>
-        <Button
-          variant="ghost"
-          size="icon-xs"
+    <li className="rounded-md hover:bg-accent/50">
+      <div className="flex items-start">
+        <button
+          onClick={handlePresent}
+          title="Put on screen"
+          className="min-w-0 flex-1 px-2 py-2 text-left"
+        >
+          <span className="block truncate text-sm font-semibold">
+            {detection.verse_ref}
+            {detection.source !== "direct" && (
+              <span className="ml-2 text-xs font-normal text-muted-foreground">
+                Sounds like this
+              </span>
+            )}
+          </span>
+          {detection.verse_text && (
+            <span className="line-clamp-2 text-sm text-muted-foreground">
+              {detection.verse_text}
+            </span>
+          )}
+        </button>
+        <button
           aria-label={`Dismiss ${detection.verse_ref}`}
           title="Dismiss"
-          className="shrink-0 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+          className="mt-1 mr-1 shrink-0 rounded-md p-1.5 text-muted-foreground hover:bg-background hover:text-foreground"
           onClick={() =>
-            detectionActions.dismissDetection(
-              detection.verse_ref,
-              detection.source
-            )
+            detectionActions.dismissDetection(detection.verse_ref, detection.source)
           }
         >
-          <XIcon className="size-2.5" />
-        </Button>
+          <XIcon className="size-4" />
+        </button>
       </div>
-
-      {detection.verse_text && (
-        <p className="mt-1 line-clamp-2 text-sm leading-relaxed text-muted-foreground">
-          {detection.verse_text}
-        </p>
-      )}
-
-      <div className="mt-2 flex gap-2">
-        <Button size="sm" className="gap-1" onClick={handlePresent}>
-          <PlayIcon className="size-3" />
-          Present
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          className="gap-1"
-          onClick={() => {
-            useQueueStore.getState().addItem({
-              id: crypto.randomUUID(),
-              verse: {
-                id: 0,
-                translation_id: useBibleStore.getState().activeTranslationId,
-                book_number: detection.book_number,
-                book_name: detection.book_name,
-                book_abbreviation: "",
-                chapter: detection.chapter,
-                verse: detection.verse,
-                text: detection.verse_text,
-              },
-              reference: detection.verse_ref,
-              confidence: detection.confidence,
-              source: detection.source === "direct" ? "ai-direct" : "ai-semantic",
-              added_at: Date.now(),
-            })
-          }}
-        >
-          <PlusIcon className="size-3" />
-          Queue
-        </Button>
-      </div>
-    </div>
-  )
-}
-
-function DetectionColumn({
-  source,
-  detections,
-}: {
-  source: "direct" | "semantic"
-  detections: DetectionResult[]
-}) {
-  const style = SOURCE_COLORS[source]
-  return (
-    <div className="flex min-h-0 flex-col">
-      <div className="sticky top-0 z-10 flex items-center gap-1.5 border-b border-border bg-card px-3 py-1.5">
-        <span
-          className={cn(
-            "text-[0.5625rem] font-medium uppercase tracking-wider",
-            style.text
-          )}
-        >
-          {style.label}
-        </span>
-        <span className="text-[0.5625rem] text-muted-foreground">
-          {detections.length}
-        </span>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {detections.length === 0 ? (
-          <p className="p-4 text-center text-xs text-muted-foreground">
-            No {style.label.toLowerCase()} detections yet
-          </p>
-        ) : (
-          detections.map((detection, i) => (
-            <DetectionCard key={`${detection.verse_ref}-${i}`} detection={detection} />
-          ))
-        )}
-      </div>
-    </div>
+    </li>
   )
 }
 
@@ -158,42 +82,31 @@ export function DetectionsPanel() {
     return () => cancelAnimationFrame(raf)
   }, [detections])
 
-  // Issue #104: direct (spoken references) and semantic (quoted text)
-  // detections in separate columns, so a burst of direct hits doesn't push
-  // the semantic ones out of view.
-  const directDetections = useMemo(
-    () => detections.filter((d) => d.source === "direct"),
-    [detections]
-  )
-  const semanticDetections = useMemo(
-    () => detections.filter((d) => d.source !== "direct"),
-    [detections]
-  )
-
   return (
-    <div
+    <section
       data-slot="detections-panel"
-      className="flex h-full flex-col overflow-hidden rounded-lg border border-border bg-card"
+      aria-label="Verses heard"
+      className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-card"
     >
-      <PanelHeader title="Recent detections">
-        <button
-          onClick={() => detectionActions.clearDetections()}
-          className="text-[0.625rem] text-muted-foreground transition-colors hover:text-foreground"
-        >
-          Clear all
-        </button>
-      </PanelHeader>
-
+      <div className="flex h-12 shrink-0 items-center justify-between pr-2 pl-4">
+        <h2 className="text-sm font-semibold">Verses heard</h2>
+        {detections.length > 0 && (
+          <Button variant="ghost" size="sm" onClick={() => detectionActions.clearDetections()}>
+            Clear
+          </Button>
+        )}
+      </div>
       {detections.length === 0 ? (
-        <p className="p-4 text-center text-xs text-muted-foreground">
-          Verse detections will appear here during transcription
+        <p className="px-4 text-sm text-muted-foreground">
+          Each verse Baruch hears is listed here. Click one to show it again.
         </p>
       ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-2 divide-x divide-border">
-          <DetectionColumn source="direct" detections={directDetections} />
-          <DetectionColumn source="semantic" detections={semanticDetections} />
-        </div>
+        <ul className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+          {detections.map((detection, i) => (
+            <DetectionCard key={`${detection.verse_ref}-${i}`} detection={detection} />
+          ))}
+        </ul>
       )}
-    </div>
+    </section>
   )
 }

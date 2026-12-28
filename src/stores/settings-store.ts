@@ -1,7 +1,10 @@
 import { create } from "zustand"
 import { load, type Store } from "@tauri-apps/plugin-store"
 
-type SttProvider = "deepgram" | "whisper"
+import type { CloudKey, CloudServiceId } from "@/lib/cloud-services"
+
+type SttProvider = "deepgram" | "whisper" | "cloud"
+type CloudKeys = Partial<Record<CloudServiceId, CloudKey>>
 
 interface SettingsState {
   deepgramApiKey: string | null
@@ -14,6 +17,8 @@ interface SettingsState {
   cooldownMs: number
   onboardingComplete: boolean
   sttProvider: SttProvider
+  cloudService: CloudServiceId
+  cloudKeys: CloudKeys
 
   setDeepgramApiKey: (key: string | null) => void
   setOpenaiApiKey: (key: string | null) => void
@@ -25,6 +30,8 @@ interface SettingsState {
   setCooldownMs: (ms: number) => void
   setOnboardingComplete: (complete: boolean) => void
   setSttProvider: (provider: SttProvider) => void
+  setCloudService: (service: CloudServiceId) => void
+  setCloudKeys: (keys: CloudKeys) => void
 }
 
 export const useSettingsStore = create<SettingsState>((set) => ({
@@ -38,6 +45,8 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   cooldownMs: 2500,
   onboardingComplete: false,
   sttProvider: "deepgram",
+  cloudService: "groq",
+  cloudKeys: {},
 
   setDeepgramApiKey: (deepgramApiKey) => set({ deepgramApiKey }),
   setOpenaiApiKey: (openaiApiKey) => set({ openaiApiKey }),
@@ -49,6 +58,8 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   setCooldownMs: (cooldownMs) => set({ cooldownMs }),
   setOnboardingComplete: (onboardingComplete) => set({ onboardingComplete }),
   setSttProvider: (sttProvider) => set({ sttProvider }),
+  setCloudService: (cloudService) => set({ cloudService }),
+  setCloudKeys: (cloudKeys) => set({ cloudKeys }),
 }))
 
 const PERSISTED_KEYS = [
@@ -62,6 +73,8 @@ const PERSISTED_KEYS = [
   "cooldownMs",
   "onboardingComplete",
   "sttProvider",
+  "cloudService",
+  "cloudKeys",
 ] as const satisfies readonly (keyof SettingsState)[]
 
 let tauriStore: Store | null = null

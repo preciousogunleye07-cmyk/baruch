@@ -53,6 +53,9 @@ jobs:
     # Whole job, so native libraries compiled early also run on Big Sur.
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
+      # Build the speech engine for ordinary processors. Otherwise it is tuned
+      # to the build machine and can crash on older laptops.
+      GGML_NATIVE: "OFF"
 
     steps:
       - name: Checkout repository
@@ -106,6 +109,8 @@ jobs:
       - name: Cache Rust dependencies
         uses: swatinem/rust-cache@v2
         with:
+          # Change this when a native build flag changes: the cache ignores them.
+          prefix-key: v2-portable
           workspaces: |
             ./src-tauri
 
@@ -272,6 +277,15 @@ jobs:
             APP="$DIR/Baruch.exe"
           else
             exit 0
+          fi
+          curl -fsSL -o model.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en-q5_1.bin
+          curl -fsSL -o jfk.wav https://raw.githubusercontent.com/ggml-org/whisper.cpp/master/samples/jfk.wav
+          "$APP" --check-speech model.bin jfk.wav > speech.log 2>&1 || true
+          tail -5 speech.log
+          if ! grep -qi "ask not what your country" speech.log; then
+            # Build machines have no real Apple graphics chip, so only warn there.
+            [[ "${{ matrix.target }}" == aarch64-apple-darwin ]] && echo "::warning::Offline listening not confirmed" \
+              || { echo "::error::Offline listening failed"; exit 1; }
           fi
           "$APP" > app.log 2>&1 &
           PID=$!

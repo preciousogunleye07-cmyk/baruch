@@ -4,6 +4,7 @@ import { toast } from "sonner"
 import { useAudioStore } from "@/stores/audio-store"
 import { useSettingsStore } from "@/stores/settings-store"
 import { useTranscriptStore } from "@/stores/transcript-store"
+import { listeningArgs, missingKeyFor } from "@/lib/cloud-services"
 import { mark } from "@/lib/latency-marks"
 import { useTauriEvent } from "./use-tauri-event"
 
@@ -15,14 +16,13 @@ interface TranscriptPartialPayload {
 
 interface UseTranscriptionOptions {
   /**
-   * Called when `start_transcription` fails because the user picked the
-   * Deepgram provider but hasn't set an API key. Panels typically react by
+   * Called when `start_transcription` fails because the user picked an
+   * online service but hasn't set an API key. Panels typically react by
    * opening a key-prompt dialog instead of showing the default toast.
    */
   onMissingApiKey?: () => void
 }
 
-const MISSING_DEEPGRAM_KEY_MARKER = "No Deepgram API key"
 const NOT_RUNNING_ERROR = "Transcription is not running"
 
 export const transcriptionActions = {
@@ -33,19 +33,15 @@ export const transcriptionActions = {
     const settings = useSettingsStore.getState()
     try {
       await invoke("start_transcription", {
-        apiKey:
-          settings.sttProvider === "deepgram"
-            ? (settings.deepgramApiKey ?? "")
-            : "",
+        ...listeningArgs(settings),
         deviceId: settings.audioDeviceId,
         gain: settings.gain,
-        provider: settings.sttProvider,
       })
       transcript.setTranscribing(true)
     } catch (e) {
       const msg = String(e)
       transcript.setConnectionStatus("error")
-      if (msg.includes(MISSING_DEEPGRAM_KEY_MARKER) && onMissingApiKey) {
+      if (msg.includes("API key") && missingKeyFor(settings) && onMissingApiKey) {
         onMissingApiKey()
       } else {
         toast.error("Could not start transcription", { description: msg })
@@ -82,7 +78,7 @@ export function useTranscription(options?: UseTranscriptionOptions) {
   })
   useTauriEvent<string>("stt_error", (msg) => {
     useTranscriptStore.getState().setConnectionStatus("error")
-    toast.error("Transcription error", { description: msg })
+    toast.error("Listening stopped working", { description: msg, id: "stt-error" })
   })
 
   // Audio source lifecycle: when the OS device disappears (mic unplugged,

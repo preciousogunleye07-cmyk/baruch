@@ -1,12 +1,6 @@
-import { PanelHeader } from "@/components/ui/panel-header"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import {
-  PlayIcon,
-  XIcon,
-  GripVerticalIcon,
-} from "lucide-react"
+import { XIcon } from "lucide-react"
 import { useQueueStore } from "@/stores"
 import { presentVerse } from "@/hooks/use-broadcast"
 import { bibleActions } from "@/hooks/use-bible"
@@ -34,64 +28,31 @@ function QueueItemRow({
     void presentVerse(item.verse)
   }
 
-  const handleRemove = (e: React.MouseEvent) => {
-    e.stopPropagation()
-    useQueueStore.getState().removeItem(item.id)
-  }
-
-  const sourceBadge =
-    item.source === "manual" ? (
-      <Badge variant="outline" className="shrink-0 text-[0.5rem]">
-        Manual
-      </Badge>
-    ) : (
-      <Badge
-        variant="default"
-        className="shrink-0 bg-ai-direct/15 text-[0.5rem] text-ai-direct hover:bg-ai-direct/15"
-      >
-        AI
-      </Badge>
-    )
-
   return (
-    <div
+    <li
       data-queue-idx={index}
-      onClick={handlePresent}
       className={cn(
-        "group flex h-10 cursor-pointer items-center gap-2 rounded-md px-2.5 transition-colors",
-        isHighlighted
-          ? "animate-pulse border border-amber-500/40 bg-amber-500/15"
-          : isActive
-            ? "border border-primary/30 bg-primary/10"
-            : "hover:bg-muted/50"
+        "flex items-center rounded-md",
+        isHighlighted ? "bg-primary/30" : isActive ? "bg-accent" : "hover:bg-accent/50"
       )}
     >
-      <GripVerticalIcon
-        className="size-3 shrink-0 text-muted-foreground/30 opacity-0 transition-opacity group-hover:opacity-100"
-      />
-
-      <span className="flex-1 truncate text-sm font-medium text-foreground">
-        {item.reference}
-      </span>
-
-      {sourceBadge}
-
-      <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          onClick={(e) => {
-            e.stopPropagation()
-            handlePresent()
-          }}
-        >
-          <PlayIcon className="size-2.5" />
-        </Button>
-        <Button variant="ghost" size="icon-xs" onClick={handleRemove}>
-          <XIcon className="size-2.5" />
-        </Button>
-      </div>
-    </div>
+      <button
+        onClick={handlePresent}
+        title="Put on screen"
+        className="flex min-w-0 flex-1 items-baseline gap-3 px-2 py-2.5 text-left text-sm"
+      >
+        <span className="shrink-0 font-semibold">{item.reference}</span>
+        <span className="truncate text-muted-foreground">{item.verse.text}</span>
+      </button>
+      <button
+        onClick={() => useQueueStore.getState().removeItem(item.id)}
+        aria-label={`Remove ${item.reference}`}
+        title="Remove"
+        className="mr-1 shrink-0 rounded-md p-1.5 text-muted-foreground hover:bg-background hover:text-foreground"
+      >
+        <XIcon className="size-4" />
+      </button>
+    </li>
   )
 }
 
@@ -101,29 +62,27 @@ export function QueuePanel() {
   const highlightedId = useQueueStore((s) => s.highlightedId)
 
   return (
-    <div
+    <section
       data-slot="queue-panel"
-      className="flex flex-col overflow-hidden rounded-lg border border-border bg-card"
+      aria-label="Queue"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-card"
     >
-      <PanelHeader title="Queue">
-        <div className="flex items-center gap-2">
-          <Badge variant="outline">{items.length}</Badge>
-          <button
-            onClick={() => useQueueStore.getState().clearQueue()}
-            className="text-[0.625rem] text-muted-foreground transition-colors hover:text-foreground"
-          >
-            Clear all
-          </button>
-        </div>
-      </PanelHeader>
-
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="flex flex-col gap-0.5 p-1.5">
-          {items.length === 0 && (
-            <p className="p-4 text-center text-xs text-muted-foreground">
-              Verses will appear here when detected or queued
-            </p>
-          )}
+      <div className="flex h-12 shrink-0 items-center justify-between pr-2 pl-4">
+        <h2 className="text-sm font-semibold">
+          Queue{items.length > 0 && ` (${items.length})`}
+        </h2>
+        {items.length > 0 && (
+          <Button variant="ghost" size="sm" onClick={() => useQueueStore.getState().clearQueue()}>
+            Clear
+          </Button>
+        )}
+      </div>
+      {items.length === 0 ? (
+        <p className="px-4 pb-3 text-sm text-muted-foreground">
+          Line up verses before the sermon, then click one when it’s needed.
+        </p>
+      ) : (
+        <ul className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
           {items.map((item, idx) => (
             <QueueItemRow
               key={item.id}
@@ -133,8 +92,8 @@ export function QueuePanel() {
               isHighlighted={item.id === highlightedId}
             />
           ))}
-        </div>
-      </div>
-    </div>
+        </ul>
+      )}
+    </section>
   )
 }

@@ -8,6 +8,7 @@ interface WhisperModel {
   label: string
   size_mb: number
   installed: boolean
+  active: boolean
 }
 
 /** Install the offline speech model without a terminal. */
@@ -45,28 +46,40 @@ export function WhisperModels() {
     }
   }
 
+  const choose = (id: string) =>
+    invoke("use_whisper_model", { id })
+      .then(refresh)
+      .catch((e) => setError(String(e)))
+
   return (
     <div className="flex flex-col gap-2">
-      <label className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-        Offline speech model
+      <label className="text-sm font-medium">
+        Which offline version to use
       </label>
       {models.map((m) => (
-        <div key={m.id} className="flex items-center gap-3 rounded-lg border p-3">
-          <p className="flex-1 text-xs">
+        <div key={m.id} className={`flex items-center gap-3 rounded-lg border p-3 ${m.active ? "border-primary bg-primary/5" : ""}`}>
+          <p className="flex-1 text-sm">
             {m.label} ({m.size_mb} MB)
           </p>
           <Button
             size="sm"
-            disabled={m.installed || busy !== null}
-            onClick={() => void install(m.id)}
+            variant={m.installed ? "outline" : "default"}
+            disabled={m.active || busy !== null}
+            onClick={() => void (m.installed ? choose(m.id) : install(m.id))}
           >
-            {m.installed ? "Installed" : busy === m.id ? `${percent}%` : "Install"}
+            {m.active
+              ? "In use"
+              : m.installed
+                ? "Use this"
+                : busy === m.id
+                  ? `${percent}%`
+                  : "Install"}
           </Button>
         </div>
       ))}
-      {error && <p className="text-xs text-red-500">{error}</p>}
-      <p className="text-[0.625rem] text-muted-foreground">
-        Needs internet once. After that, listening works without it.
+      {error && <p className="text-sm text-destructive">{error}</p>}
+      <p className="text-sm text-muted-foreground">
+        Installing needs internet once. After that, listening works without it. If the words lag behind the pastor, use a faster model, then stop and start listening.
       </p>
     </div>
   )

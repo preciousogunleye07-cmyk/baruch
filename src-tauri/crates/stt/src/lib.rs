@@ -2,6 +2,7 @@
 //!
 //! Provides real-time transcription via multiple providers:
 //! - **Deepgram** (cloud) — WebSocket streaming with keyword boosting
+//! - **Cloud** — any service with an OpenAI-style transcription endpoint
 //! - **Whisper** (local) — offline inference via whisper.cpp
 //!
 //! # Key types
@@ -17,17 +18,20 @@
 //! - `rest-fallback` — enables REST API fallback client
 //! - `whisper` — enables local Whisper STT provider
 
+pub mod cloud;
 pub mod models;
 pub mod deepgram;
 pub mod error;
 pub mod keyterms;
 pub mod provider;
 pub mod rest;
+mod segment;
 pub mod types;
 
 #[cfg(feature = "whisper")]
 pub mod whisper;
 
+pub use cloud::{CloudClient, CloudConfig};
 pub use deepgram::DeepgramClient;
 pub use error::SttError;
 pub use keyterms::bible_keyterms;
