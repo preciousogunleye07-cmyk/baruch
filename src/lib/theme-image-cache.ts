@@ -117,6 +117,17 @@ export function imageContentBox(img: HTMLImageElement): ImageContentBox {
 }
 
 /** Every image URL a theme references, across the frame and all surfaces. */
+let churchLogo: string | null = null
+
+/** The church's logo, uploaded once and shown by every look that wants it. */
+export function setChurchLogo(url: string | null): void {
+  churchLogo = url
+}
+
+export function churchLogoUrl(): string | null {
+  return churchLogo
+}
+
 export function themeImageUrls(theme: {
   background?: { image?: { url: string } | null }
   textBox?: { image?: { url: string } | null }
@@ -128,6 +139,7 @@ export function themeImageUrls(theme: {
     theme.textBox?.image?.url,
     theme.reference?.surface?.image?.url,
     theme.verseText?.surface?.image?.url,
+    churchLogo,
   ]
   return urls.filter((url): url is string => Boolean(url))
 }

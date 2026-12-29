@@ -8,7 +8,30 @@ export interface VerseRenderData {
   segments: VerseSegment[]
 }
 
+/** Where the church's logo goes in a look. The picture itself is the church's, set once. */
+export interface ThemeLogo {
+  visible: boolean
+  /** A corner of the screen, or at one end of the lower-third band. */
+  position: "top-left" | "top-right" | "bottom-left" | "bottom-right" | "band-left" | "band-right"
+  /** Height, as a percentage of the screen's height. */
+  size: number
+  opacity: number
+}
+
+/** Where the words are part-way through an entrance or exit. */
+export interface Motion {
+  opacity: number
+  dx: number
+  dy: number
+  scale: number
+  blur: number
+  /** The part shown, as fractions of the words' box, for wipes. */
+  clip?: { x0: number; y0: number; x1: number; y1: number }
+}
+
 export interface RenderOptions {
+  /** Moves the words, their box and band, not the background. */
+  motion?: Motion
   opacity?: number
   offsetX?: number
   offsetY?: number
@@ -136,8 +159,10 @@ export interface BroadcastTheme {
     referenceBox?: ElementBox
     verseBox?: ElementBox
   }
+  /** Absent means the default: a small logo in the top-right corner. */
+  logo?: ThemeLogo
   transition: {
-    type: "fade" | "slide" | "scale" | "none"
+    type: "fade" | "slide" | "scale" | "none" | "rise" | "pop" | "blur" | "wipe" | "lines"
     duration: number
     easing: "linear" | "ease-in" | "ease-out" | "ease-in-out"
     direction: "up" | "down" | "left" | "right"

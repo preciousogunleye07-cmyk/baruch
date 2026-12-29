@@ -319,10 +319,88 @@ const BANNER_SPLIT: BroadcastTheme = {
   },
 }
 
+// Lower-third templates. All see-through behind, for OBS and NDI, and each
+// with a place for the church logo.
+const lowerThird = (
+  id: string,
+  name: string,
+  change: (t: BroadcastTheme) => Partial<BroadcastTheme>
+): BroadcastTheme => ({ ...LOWER_THIRDS, id: `builtin-lt-${id}`, name, ...change(LOWER_THIRDS) })
+
+const noSurface = { enabled: false, color: "#000000", opacity: 1, borderRadius: 0, padding: 0, image: null }
+
+const LT_CLEAN = lowerThird("clean", "Lower third · Clean", (t) => ({
+  textBox: { ...t.textBox, enabled: false },
+  verseText: {
+    ...t.verseText,
+    fontWeight: 600,
+    shadow: { color: "rgba(0,0,0,0.85)", blur: 18, x: 0, y: 3 },
+    outline: { color: "#000000", width: 2 },
+    surface: noSurface,
+  },
+  reference: { ...t.reference, color: "#ffffff", fontSize: 30, textTransform: "uppercase", letterSpacing: 4, surface: noSurface },
+  logo: { visible: true, position: "band-left", size: 12, opacity: 1 },
+  transition: { type: "rise", duration: 600, easing: "ease-out", direction: "up" },
+}))
+
+const LT_GLASS = lowerThird("glass", "Lower third · Glass", (t) => ({
+  textBox: { ...t.textBox, enabled: true, color: "#0b1220", opacity: 0.55, borderRadius: 28, padding: 28 },
+  reference: { ...t.reference, color: "#93c5fd" },
+  layout: { ...t.layout, textAreaWidth: 92, offsetY: -40, padding: { top: 24, right: 24, bottom: 24, left: 24 } },
+  logo: { visible: true, position: "band-left", size: 10, opacity: 1 },
+  transition: { type: "fade", duration: 500, easing: "ease-out", direction: "up" },
+}))
+
+const LT_NAVY_GOLD = lowerThird("navy-gold", "Lower third · Navy and gold", (t) => ({
+  textBox: { ...t.textBox, enabled: true, color: "#0f1e3d", opacity: 0.94, borderRadius: 0, padding: 32 },
+  verseText: { ...t.verseText, color: "#fdf6e3" },
+  reference: { ...t.reference, color: "#e8b34b", textTransform: "uppercase", letterSpacing: 3, fontSize: 30 },
+  logo: { visible: true, position: "band-right", size: 11, opacity: 1 },
+  transition: { type: "slide", duration: 600, easing: "ease-out", direction: "right" },
+}))
+
+const LT_LIGHT = lowerThird("light", "Lower third · Light", (t) => ({
+  textBox: { ...t.textBox, enabled: true, color: "#ffffff", opacity: 0.94, borderRadius: 20, padding: 28 },
+  verseText: { ...t.verseText, color: "#1c1917", shadow: null },
+  verseNumbers: { ...t.verseNumbers, color: "#b45309" },
+  reference: { ...t.reference, color: "#b45309" },
+  layout: { ...t.layout, textAreaWidth: 90, offsetY: -36, padding: { top: 24, right: 24, bottom: 24, left: 24 } },
+  logo: { visible: true, position: "band-left", size: 10, opacity: 1 },
+  transition: { type: "rise", duration: 500, easing: "ease-out", direction: "up" },
+}))
+
+const LT_BOLD = lowerThird("bold", "Lower third · Bold", (t) => ({
+  textBox: { ...t.textBox, enabled: true, color: "#000000", opacity: 0.8, borderRadius: 0, padding: 30 },
+  reference: {
+    ...t.reference,
+    color: "#1c1917",
+    textTransform: "uppercase",
+    letterSpacing: 2,
+    fontWeight: 700,
+    surface: { enabled: true, color: "#e8b34b", opacity: 1, borderRadius: 8, padding: 12, image: null },
+  },
+  logo: { visible: true, position: "top-right", size: 9, opacity: 0.95 },
+  transition: { type: "pop", duration: 500, easing: "ease-out", direction: "up" },
+}))
+
+const LT_READING = lowerThird("reading", "Lower third · Line by line", (t) => ({
+  textBox: { ...t.textBox, enabled: true, color: "#111827", opacity: 0.78, borderRadius: 16, padding: 28 },
+  reference: { ...t.reference, color: "#fca5a5" },
+  layout: { ...t.layout, textAreaWidth: 94, offsetY: -30, padding: { top: 24, right: 24, bottom: 24, left: 24 } },
+  logo: { visible: true, position: "band-left", size: 10, opacity: 1 },
+  transition: { type: "lines", duration: 1000, easing: "ease-out", direction: "down" },
+}))
+
 export const BUILTIN_THEMES: BroadcastTheme[] = [
   CLASSIC_DARK,
   MODERN_LIGHT,
   LOWER_THIRDS,
+  LT_CLEAN,
+  LT_GLASS,
+  LT_NAVY_GOLD,
+  LT_LIGHT,
+  LT_BOLD,
+  LT_READING,
   BANNER_SPLIT,
 ]
 

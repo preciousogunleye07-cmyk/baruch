@@ -8,13 +8,14 @@ import {
   type RichInlineItem,
   type RichInlineLine,
 } from "@chenglou/pretext/rich-inline"
-import { imageContentBox } from "@/lib/theme-image-cache"
+import { churchLogoUrl, imageContentBox } from "@/lib/theme-image-cache"
 import type {
   BroadcastTheme,
   SurfaceFill,
   ThemeImageFill,
   VerseRenderData,
   RenderOptions,
+  ThemeLogo,
 } from "@/types/broadcast"
 
 // Pretext lazily creates one internal measurement context, preferring
@@ -588,6 +589,57 @@ function fillRoundRect(
  * Paint one surface — the container behind a block of text: a colour wash and
  * then, if set, an image filling the same rect.
  */
+export const DEFAULT_LOGO: ThemeLogo = { visible: true, position: "top-right", size: 9, opacity: 0.9 }
+
+/** The logo to draw for this look and its size on screen, if there is one. */
+function logoFor(
+  theme: BroadcastTheme,
+  canvasH: number,
+  imageCache?: Map<string, HTMLImageElement>
+): { place: ThemeLogo; img: HTMLImageElement; w: number; h: number } | null {
+  const url = churchLogoUrl()
+  const place = theme.logo ?? DEFAULT_LOGO
+  if (!url || !place.visible) return null
+  const img = imageCache?.get(url)
+  if (!img || !img.complete || img.naturalWidth === 0) return null
+  const h = (place.size / 100) * canvasH
+  const w = (h * img.naturalWidth) / img.naturalHeight
+  return { place, img, w, h }
+}
+
+const onBand = (p: ThemeLogo) => p.position === "band-left" || p.position === "band-right"
+
+function drawLogo(
+  ctx: CanvasRenderingContext2D,
+  theme: BroadcastTheme,
+  metrics: VerseLayoutMetrics,
+  band: boolean,
+  baseOpacity: number,
+  imageCache?: Map<string, HTMLImageElement>
+): void {
+  const canvasW = theme.resolution.width
+  const canvasH = theme.resolution.height
+  const logo = logoFor(theme, canvasH, imageCache)
+  if (!logo || onBand(logo.place) !== band) return
+  const { place, img, w, h } = logo
+  const margin = canvasW * 0.035
+  let x: number
+  let y: number
+  if (band) {
+    const box = metrics.textBoxRect
+    const gap = h * 0.3
+    x = place.position === "band-left" ? metrics.textRect.x - gap - w : metrics.textRect.x + metrics.textRect.width + gap
+    y = box.y + (box.height - h) / 2
+  } else {
+    x = place.position.endsWith("left") ? margin : canvasW - margin - w
+    y = place.position.startsWith("top") ? margin : canvasH - margin - h
+  }
+  ctx.save()
+  ctx.globalAlpha = baseOpacity * place.opacity
+  ctx.drawImage(img, x, y, w, h)
+  ctx.restore()
+}
+
 function drawSurface(
   ctx: CanvasRenderingContext2D,
   surface: SurfaceFill | undefined,
@@ -1068,6 +1120,13 @@ export function computeVerseLayoutMetrics(
     width: textRectW,
     height: textRectH,
   }
+  // A logo on the band takes room from the words, so they never overlap.
+  const bandLogo = logoFor(scaledTheme, canvasH, options?.imageCache)
+  if (bandLogo && onBand(bandLogo.place)) {
+    const room = bandLogo.w + bandLogo.h * 0.3
+    if (bandLogo.place.position === "band-left") textRect.x += room
+    textRect.width -= room
+  }
 
   const freeMode =
     layout.mode === "free" &&
@@ -1385,9 +1444,39 @@ function renderVerseImpl(
   // Draw background
   drawBackground(ctx, scaledTheme, metrics.backgroundRect, options?.imageCache)
 
+  // Everything in front of the background moves together during a
+  // transition: the box, the plates and the words.
+  const motion = options?.motion
+  ctx.save()
+  if (motion) {
+    const box = metrics.textBoxRect
+    const cx = box.x + box.width / 2
+    const cy = box.y + box.height / 2
+    ctx.translate(motion.dx * (options?.scale ?? 1), motion.dy * (options?.scale ?? 1))
+    if (motion.scale !== 1) {
+      ctx.translate(cx, cy)
+      ctx.scale(motion.scale, motion.scale)
+      ctx.translate(-cx, -cy)
+    }
+    if (motion.clip) {
+      // A little room beyond the box so shadows and outlines are not cut.
+      const pad = 40 * (options?.scale ?? 1)
+      const x = box.x - pad
+      const y = box.y - pad
+      const w = box.width + pad * 2
+      const h = box.height + pad * 2
+      ctx.beginPath()
+      ctx.rect(x + w * motion.clip.x0, y + h * motion.clip.y0, w * (motion.clip.x1 - motion.clip.x0), h * (motion.clip.y1 - motion.clip.y0))
+      ctx.clip()
+    }
+    // Older Safari (macOS Big Sur) has no canvas blur; it simply fades there.
+    if (motion.blur > 0.5 && "filter" in ctx) ctx.filter = `blur(${motion.blur * (options?.scale ?? 1)}px)`
+  }
+
   // The container behind the reference + verse block, then each element's own
   // plate on top of it.
-  const baseOpacity = options?.opacity ?? 1
+  const baseOpacity = (options?.opacity ?? 1) * (motion?.opacity ?? 1)
+  ctx.globalAlpha = baseOpacity
   drawSurface(
     ctx,
     scaledTheme.textBox,
@@ -1414,8 +1503,14 @@ function renderVerseImpl(
     )
   }
 
+  drawLogo(ctx, scaledTheme, metrics, true, baseOpacity, options?.imageCache)
+
   // If no verse data, just draw the background and text box
   if (!verse) {
+    ctx.restore()
+    // Over video (see-through), nothing at all shows between verses.
+    if (scaledTheme.background.type !== "transparent")
+      drawLogo(ctx, scaledTheme, metrics, false, options?.opacity ?? 1, options?.imageCache)
     ctx.restore()
     return metrics
   }
@@ -1446,6 +1541,9 @@ function renderVerseImpl(
     )
   }
 
+  ctx.restore()
+  // Corner logos stay still while the words move.
+  drawLogo(ctx, scaledTheme, metrics, false, options?.opacity ?? 1, options?.imageCache)
   ctx.restore()
   return metrics
 }

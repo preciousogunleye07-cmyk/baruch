@@ -2,6 +2,7 @@ import { create } from "zustand"
 import { emitTo } from "@tauri-apps/api/event"
 import { invoke } from "@tauri-apps/api/core"
 import { load, type Store } from "@tauri-apps/plugin-store"
+import { setChurchLogo } from "@/lib/theme-image-cache"
 import type {
   BroadcastOutput,
   BroadcastOutputStatus,
@@ -34,6 +35,9 @@ interface BroadcastState {
   // When on, detections auto-present to the live output. When off, the live
   // output only changes via explicit presents (manual operator control).
   autoLive: boolean
+  /** The church logo as a picture, shown by looks that place it. */
+  churchLogo: string | null
+  setChurchLogo: (logo: string | null) => void
 
   // Designer state
   isDesignerOpen: boolean
@@ -116,6 +120,7 @@ function emitDraftToBroadcast(state: BroadcastState): void {
     void emitTo(outputWindowLabel(output.id), "broadcast:verse-update", {
       theme: state.draftTheme,
       verse,
+      logo: state.churchLogo,
     }).catch(() => {})
   }
 }
@@ -182,6 +187,12 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
   liveVerse: null,
   liveSourceVerse: null,
   autoLive: true,
+  churchLogo: null,
+  setChurchLogo: (churchLogo) => {
+    setChurchLogo(churchLogo)
+    set({ churchLogo })
+    get().syncBroadcastOutput()
+  },
   isDesignerOpen: false,
   editingThemeId: null,
   renamingThemeId: null,
@@ -264,6 +275,7 @@ export const useBroadcastStore = create<BroadcastState>((set, get) => ({
     void emitTo(outputWindowLabel(outputId), "broadcast:verse-update", {
       theme,
       verse: s.isLive ? s.liveVerse : null,
+      logo: s.churchLogo,
     }).catch(() => {})
   },
   syncBroadcastOutput: () => {
@@ -451,6 +463,7 @@ export function hydrateBroadcastThemes(): Promise<void> {
       const activeId = (await store.get("activeThemeId")) as string | undefined
       const altActiveId = (await store.get("altActiveThemeId")) as string | undefined
       const autoLive = (await store.get("autoLive")) as boolean | undefined
+      const churchLogo = (await store.get("churchLogo")) as string | undefined
 
       const patch: Partial<BroadcastState> = {}
       if (customThemes && Array.isArray(customThemes) && customThemes.length > 0) {
@@ -463,6 +476,10 @@ export function hydrateBroadcastThemes(): Promise<void> {
       const main = patch.outputs.find((o) => o.id === MAIN_OUTPUT_ID)
       if (main) patch.activeThemeId = main.themeId
       if (typeof autoLive === "boolean") patch.autoLive = autoLive
+      if (typeof churchLogo === "string") {
+        patch.churchLogo = churchLogo
+        setChurchLogo(churchLogo)
+      }
 
       useBroadcastStore.setState(patch)
 
@@ -472,7 +489,8 @@ export function hydrateBroadcastThemes(): Promise<void> {
           state.themes !== prevState.themes ||
           state.activeThemeId !== prevState.activeThemeId ||
           state.outputs !== prevState.outputs ||
-          state.autoLive !== prevState.autoLive
+          state.autoLive !== prevState.autoLive ||
+          state.churchLogo !== prevState.churchLogo
         if (!changed) return
         if (saveTimer) clearTimeout(saveTimer)
         saveTimer = setTimeout(() => {
@@ -502,6 +520,7 @@ async function persistBroadcastThemes(state: BroadcastState): Promise<void> {
     // Legacy mirror of the main output's theme; older builds still read it.
     await store.set("activeThemeId", state.activeThemeId)
     await store.set("autoLive", state.autoLive)
+    await store.set("churchLogo", state.churchLogo)
     await store.save()
   } catch {
     console.warn("[broadcast] Failed to persist themes")

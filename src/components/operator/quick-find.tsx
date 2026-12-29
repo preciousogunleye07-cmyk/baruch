@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react"
 import { create } from "zustand"
 import { ListPlusIcon, SearchIcon } from "lucide-react"
+import { readStepping, referenceText } from "@/lib/reference-stepper"
+import { useBibleStore } from "@/stores/bible-store"
 import {
   Dialog,
   DialogContent,
@@ -9,7 +11,7 @@ import {
 } from "@/components/ui/dialog"
 import { findVerses } from "@/lib/find-verses"
 import { setScreenVisible } from "@/lib/operator-actions"
-import { bibleActions } from "@/hooks/use-bible"
+import { bibleActions, fetchChapter } from "@/hooks/use-bible"
 import { presentVerse } from "@/hooks/use-broadcast"
 import { useQueueStore } from "@/stores"
 import { cn } from "@/lib/utils"
@@ -33,24 +35,59 @@ function QuickFindBody({ close }: { close: () => void }) {
   const [searched, setSearched] = useState("")
   const [active, setActive] = useState(0)
   const listRef = useRef<HTMLUListElement>(null)
+  const books = useBibleStore((s) => s.books)
+  const [pick, setPick] = useState(0)
+  const stepping = readStepping(query, books, pick)
+
+  // "ma" alone is Matthew 1:1 until the arrows say otherwise.
+  const goTo = (to: { chapter: number; verse: number }) => {
+    if (!stepping) return
+    setPick(0)
+    setQuery(referenceText({ book: stepping.book, ...to }))
+  }
+
+  /** Left and right walk the verses, up and down the chapters. */
+  const step = async (key: string) => {
+    if (!stepping) return
+    const { book, chapter, verse } = stepping
+    if (key === "ArrowRight") {
+      const here = await fetchChapter(book.book_number, chapter).catch(() => [])
+      const last = here.reduce((n, v) => Math.max(n, v.verse), 0)
+      if (verse < last) goTo({ chapter, verse: verse + 1 })
+      else if ((await fetchChapter(book.book_number, chapter + 1).catch(() => [])).length) goTo({ chapter: chapter + 1, verse: 1 })
+    } else if (key === "ArrowLeft") {
+      if (verse > 1) goTo({ chapter, verse: verse - 1 })
+      else if (chapter > 1) {
+        const before = await fetchChapter(book.book_number, chapter - 1).catch(() => [])
+        goTo({ chapter: chapter - 1, verse: before.reduce((n, v) => Math.max(n, v.verse), 1) })
+      }
+    } else if (key === "ArrowUp") {
+      if ((await fetchChapter(book.book_number, chapter + 1).catch(() => [])).length) goTo({ chapter: chapter + 1, verse: 1 })
+    } else if (key === "ArrowDown") {
+      if (chapter > 1) goTo({ chapter: chapter - 1, verse: 1 })
+    }
+  }
+
+  // A book with no numbers yet searches its first verse.
+  const searchFor = stepping && !/\d/.test(query) ? referenceText(stepping) : query
 
   useEffect(() => {
     let stale = false
     const timer = setTimeout(() => {
-      findVerses(query)
+      findVerses(searchFor)
         .catch(() => [])
         .then((found) => {
           if (stale) return
           setResults(found)
           setActive(0)
-          setSearched(query)
+          setSearched(searchFor)
         })
     }, 90)
     return () => {
       stale = true
       clearTimeout(timer)
     }
-  }, [query])
+  }, [searchFor])
 
   useEffect(() => {
     listRef.current?.children[active]?.scrollIntoView({ block: "nearest" })
@@ -77,8 +114,8 @@ function QuickFindBody({ close }: { close: () => void }) {
 
   // Enter pressed before the results arrive must not show the previous search.
   const onEnter = async (toQueue: boolean) => {
-    const found = searched === query ? results : await findVerses(query).catch(() => [])
-    const verse = found[searched === query ? active : 0]
+    const found = searched === searchFor ? results : await findVerses(searchFor).catch(() => [])
+    const verse = found[searched === searchFor ? active : 0]
     if (verse) (toQueue ? queue : show)(verse)
   }
 
@@ -89,9 +126,18 @@ function QuickFindBody({ close }: { close: () => void }) {
         <input
           autoFocus
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value)
+            setPick(0)
+          }}
           onKeyDown={(e) => {
-            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            if (stepping && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
+              e.preventDefault()
+              void step(e.key)
+            } else if (stepping && e.key === "Tab" && !/\d/.test(query) && stepping.others.length > 1) {
+              e.preventDefault()
+              setPick((p) => p + 1)
+            } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
               e.preventDefault()
               const step = e.key === "ArrowDown" ? 1 : -1
               setActive((i) => Math.max(0, Math.min(results.length - 1, i + step)))
@@ -107,6 +153,22 @@ function QuickFindBody({ close }: { close: () => void }) {
           className="h-16 w-full min-w-0 bg-transparent text-lg outline-none placeholder:text-muted-foreground"
         />
       </div>
+      {stepping && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border bg-accent/40 px-5 py-2.5 text-sm">
+          <span className="font-semibold">{referenceText(stepping)}</span>
+          <span className="text-muted-foreground">
+            <kbd className="rounded border border-border px-1">←</kbd> <kbd className="rounded border border-border px-1">→</kbd> verse
+          </span>
+          <span className="text-muted-foreground">
+            <kbd className="rounded border border-border px-1">↑</kbd> <kbd className="rounded border border-border px-1">↓</kbd> chapter
+          </span>
+          {!/\d/.test(query) && stepping.others.length > 1 && (
+            <span className="text-muted-foreground">
+              <kbd className="rounded border border-border px-1">Tab</kbd> {stepping.others[(pick + 1) % stepping.others.length].name}
+            </span>
+          )}
+        </div>
+      )}
       <ul ref={listRef} className="max-h-[50vh] overflow-y-auto p-2">
         {results.map((verse, i) => (
           <li
@@ -139,7 +201,7 @@ function QuickFindBody({ close }: { close: () => void }) {
       </ul>
       {results.length === 0 && (
         <p className="px-5 pt-2 pb-5 text-sm text-muted-foreground">
-          {searched === query && query.trim().length > 2
+          {searched === searchFor && query.trim().length > 2
             ? "No verse found. Try a reference like Romans 8 28, or fewer words."
             : "Type a reference or a few words you remember."}
         </p>

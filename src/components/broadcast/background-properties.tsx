@@ -13,8 +13,251 @@ import { Button } from "@/components/ui/button"
 import { SurfaceControls } from "@/components/broadcast/surface-properties"
 import { buildColorWithOpacity, parseColorOpacity } from "@/lib/color-utils"
 import { useState } from "react"
-import { CheckIcon, LoaderCircleIcon } from "lucide-react"
+import {
+  ArrowDownLeftIcon,
+  ArrowDownRightIcon,
+  ArrowUpLeftIcon,
+  ArrowUpRightIcon,
+  BanIcon,
+  CheckIcon,
+  EyeIcon,
+  EyeOffIcon,
+  ImageUpIcon,
+  LoaderCircleIcon,
+  MoonIcon,
+  PaletteIcon,
+  PanelLeftIcon,
+  PanelRightIcon,
+  ScanIcon,
+  SunIcon,
+  Trash2Icon,
+} from "lucide-react"
+import { DEFAULT_LOGO } from "@/lib/verse-renderer"
+import type { ThemeLogo } from "@/types/broadcast"
 import { BACKGROUND_LIBRARY, backgroundDataUrl, thumbnailUrl } from "@/lib/background-library"
+
+const LOGO_PLACES: { value: ThemeLogo["position"]; name: string; icon: typeof BanIcon }[] = [
+  { value: "top-left", name: "Top left corner", icon: ArrowUpLeftIcon },
+  { value: "top-right", name: "Top right corner", icon: ArrowUpRightIcon },
+  { value: "bottom-left", name: "Bottom left corner", icon: ArrowDownLeftIcon },
+  { value: "bottom-right", name: "Bottom right corner", icon: ArrowDownRightIcon },
+  { value: "band-left", name: "On the band, left of the words", icon: PanelLeftIcon },
+  { value: "band-right", name: "On the band, right of the words", icon: PanelRightIcon },
+]
+
+/** Small and see-through stays sharp on screen and keeps saving quick. */
+async function shrinkLogo(file: File): Promise<string> {
+  const url = URL.createObjectURL(file)
+  try {
+    const img = new Image()
+    img.src = url
+    await img.decode()
+    const k = Math.min(1, 600 / Math.max(img.naturalWidth, img.naturalHeight))
+    const canvas = document.createElement("canvas")
+    canvas.width = Math.round(img.naturalWidth * k)
+    canvas.height = Math.round(img.naturalHeight * k)
+    canvas.getContext("2d")?.drawImage(img, 0, 0, canvas.width, canvas.height)
+    return canvas.toDataURL("image/png")
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+/** The church logo: uploaded once for every look, placed per look. */
+function ChurchLogo() {
+  const draftTheme = useBroadcastStore((s) => s.draftTheme)
+  const logo = useBroadcastStore((s) => s.churchLogo)
+  const setLogo = useBroadcastStore((s) => s.setChurchLogo)
+  const update = useBroadcastStore((s) => s.updateDraftNested)
+  if (!draftTheme) return null
+  const place = draftTheme.logo ?? DEFAULT_LOGO
+  const setPlace = (change: Partial<ThemeLogo>) => update("logo", { ...place, ...change })
+  const pick = (
+    <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-accent">
+      <ImageUpIcon className="size-4" />
+      {logo ? "Replace" : "Upload church logo"}
+      <input
+        type="file"
+        accept="image/png,image/jpeg,image/webp,image/svg+xml"
+        className="sr-only"
+        onChange={async (e) => {
+          const file = e.target.files?.[0]
+          e.target.value = ""
+          if (file) setLogo(await shrinkLogo(file))
+        }}
+      />
+    </label>
+  )
+  return (
+    <div className="flex flex-col gap-3 border-b border-border pb-4">
+      <p className="text-sm font-medium">Church logo</p>
+      {!logo ? (
+        <>
+          {pick}
+          <p className="text-xs text-muted-foreground">
+            A PNG with a see-through background looks best. It is shared by all your looks.
+          </p>
+        </>
+      ) : (
+        <>
+          <div className="flex items-center gap-2">
+            <img src={logo} alt="Church logo" className="h-10 max-w-24 rounded bg-[repeating-conic-gradient(#3f3f46_0_25%,#27272a_0_50%)] [background-size:10px_10px] object-contain p-1" />
+            {pick}
+            <Button
+              type="button"
+              size="icon"
+              variant={place.visible ? "default" : "outline"}
+              aria-pressed={place.visible}
+              aria-label={place.visible ? "Showing in this look" : "Hidden in this look"}
+              title={place.visible ? "Showing in this look" : "Hidden in this look"}
+              onClick={() => setPlace({ visible: !place.visible })}
+            >
+              {place.visible ? <EyeIcon /> : <EyeOffIcon />}
+            </Button>
+            <Button type="button" size="icon" variant="ghost" aria-label="Remove logo" title="Remove logo" onClick={() => setLogo(null)}>
+              <Trash2Icon />
+            </Button>
+          </div>
+          {place.visible && (
+            <>
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-medium text-muted-foreground">Where</label>
+                <div className="flex flex-wrap gap-1.5">
+                  {LOGO_PLACES.map((p) => (
+                    <Button
+                      key={p.value}
+                      type="button"
+                      size="icon"
+                      variant={place.position === p.value ? "default" : "outline"}
+                      className={place.position === p.value ? "ring-2 ring-primary" : undefined}
+                      aria-label={p.name}
+                      title={p.name}
+                      onClick={() => setPlace({ position: p.value })}
+                    >
+                      <p.icon />
+                    </Button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-medium text-muted-foreground">Size</label>
+                  <span className="text-xs tabular-nums text-muted-foreground">{place.size}%</span>
+                </div>
+                <Slider min={3} max={30} step={1} value={[place.size]} onValueChange={([size]) => setPlace({ size })} />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-medium text-muted-foreground">How solid</label>
+                  <span className="text-xs tabular-nums text-muted-foreground">{Math.round(place.opacity * 100)}%</span>
+                </div>
+                <Slider min={10} max={100} step={5} value={[Math.round(place.opacity * 100)]} onValueChange={([v]) => setPlace({ opacity: v / 100 })} />
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+/**
+ * The band or box the words sit on, and a see-through background for OBS
+ * and NDI: the quick controls for lower thirds.
+ */
+function BehindWords() {
+  const draftTheme = useBroadcastStore((s) => s.draftTheme)
+  const update = useBroadcastStore((s) => s.updateDraftNested)
+  if (!draftTheme) return null
+  const box = draftTheme.textBox
+  const seeThrough = draftTheme.background.type === "transparent"
+  const setBox = (change: Partial<typeof box>) => update("textBox", { ...box, ...change })
+  const band = !box.enabled ? "none" : box.color.toLowerCase() === "#000000" ? "dark" : box.color.toLowerCase() === "#ffffff" ? "light" : "colour"
+  const choices = [
+    { key: "none", name: "No band, words only", icon: BanIcon, apply: () => setBox({ enabled: false }) },
+    { key: "dark", name: "Dark band", icon: MoonIcon, apply: () => setBox({ enabled: true, color: "#000000" }) },
+    { key: "light", name: "Light band", icon: SunIcon, apply: () => setBox({ enabled: true, color: "#ffffff" }) },
+  ]
+  return (
+    <div className="flex flex-col gap-3 border-b border-border pb-4">
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <p className="text-sm font-medium">See-through background</p>
+          <p className="text-xs text-muted-foreground">For lower thirds in OBS or over NDI video.</p>
+        </div>
+        <Button
+          type="button"
+          size="icon"
+          variant={seeThrough ? "default" : "outline"}
+          className={seeThrough ? "ring-2 ring-primary" : undefined}
+          aria-pressed={seeThrough}
+          aria-label="See-through background"
+          title="See-through background"
+          onClick={() => update("background.type", seeThrough ? "solid" : "transparent")}
+        >
+          <ScanIcon />
+        </Button>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <label className="text-xs font-medium text-muted-foreground">Band behind the words</label>
+        <div className="flex items-center gap-1.5">
+          {choices.map((c) => (
+            <Button
+              key={c.key}
+              type="button"
+              size="icon"
+              variant={band === c.key ? "default" : "outline"}
+              className={band === c.key ? "ring-2 ring-primary" : undefined}
+              aria-label={c.name}
+              title={c.name}
+              onClick={c.apply}
+            >
+              <c.icon />
+            </Button>
+          ))}
+          <label
+            title="Band colour"
+            className={`relative flex size-9 cursor-pointer items-center justify-center rounded-md border border-input ${band === "colour" ? "ring-2 ring-primary" : ""}`}
+          >
+            <PaletteIcon className="size-4" style={{ color: box.enabled ? box.color : undefined }} />
+            <input
+              type="color"
+              aria-label="Band colour"
+              className="absolute inset-0 cursor-pointer opacity-0"
+              value={box.color.startsWith("#") && box.color.length === 7 ? box.color : "#000000"}
+              onChange={(e) => setBox({ enabled: true, color: e.target.value })}
+            />
+          </label>
+        </div>
+      </div>
+      {box.enabled && (
+        <>
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-medium text-muted-foreground">How solid</label>
+              <span className="text-xs tabular-nums text-muted-foreground">{Math.round(box.opacity * 100)}%</span>
+            </div>
+            <Slider min={0} max={100} step={5} value={[Math.round(box.opacity * 100)]} onValueChange={([v]) => setBox({ opacity: v / 100 })} />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-medium text-muted-foreground">Rounded corners</label>
+              <span className="text-xs tabular-nums text-muted-foreground">{box.borderRadius}</span>
+            </div>
+            <Slider min={0} max={80} step={2} value={[box.borderRadius]} onValueChange={([v]) => setBox({ borderRadius: v })} />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between">
+              <label className="text-xs font-medium text-muted-foreground">Space around the words</label>
+              <span className="text-xs tabular-nums text-muted-foreground">{box.padding}</span>
+            </div>
+            <Slider min={0} max={120} step={4} value={[box.padding]} onValueChange={([v]) => setBox({ padding: v })} />
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
 
 /** Ready-made pictures, one click to use. Words change colour to stay readable. */
 function BackgroundLibrary() {
@@ -427,6 +670,8 @@ export function BackgroundProperties() {
         </Select>
       </div>
 
+      <ChurchLogo />
+      <BehindWords />
       <BackgroundLibrary />
 
       {/* Conditional sections */}

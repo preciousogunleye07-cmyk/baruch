@@ -266,6 +266,8 @@ export function DesignCanvas() {
     }
   }, [editingThemeId, autoZoom, resyncLatestTheme])
 
+  // A new church logo redraws the picture too.
+  const churchLogo = useBroadcastStore((s) => s.churchLogo)
   // Sync draft theme to the existing Fabric objects (throttled to 1 per frame)
   useEffect(() => {
     const canvas = fabricRef.current
@@ -299,7 +301,7 @@ export function DesignCanvas() {
         draggingRef.current
       )
     })
-  }, [draftTheme])
+  }, [draftTheme, churchLogo])
 
   useEffect(() => {
     const refRegion = objectsRef.current.referenceRegion

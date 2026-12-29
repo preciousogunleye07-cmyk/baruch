@@ -3,6 +3,7 @@ import { onThemeFontsLoaded, renderVerse } from "@/lib/verse-renderer"
 import { preloadThemeImages, themeImageCache } from "@/lib/theme-image-cache"
 import type { BroadcastTheme, VerseRenderData } from "@/types"
 import { cn } from "@/lib/utils"
+import { useBroadcastStore } from "@/stores/broadcast-store"
 
 interface CanvasVerseProps {
   theme: BroadcastTheme
@@ -57,9 +58,11 @@ export const CanvasVerse = memo(function CanvasVerse({
   }, [theme, verse, containerWidth])
 
   // Preload every image the theme uses so the renderer finds them in the cache.
+  const churchLogo = useBroadcastStore((s) => s.churchLogo)
   useEffect(() => {
     preloadThemeImages(theme, draw)
-  }, [theme, draw])
+    draw()
+  }, [theme, draw, churchLogo])
 
   // Redraw whenever theme, verse, or container size changes.
   useEffect(() => {

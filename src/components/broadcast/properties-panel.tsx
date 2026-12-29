@@ -4,6 +4,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { TextProperties } from "@/components/broadcast/text-properties"
 import { BackgroundProperties } from "@/components/broadcast/background-properties"
 import { LayoutProperties } from "@/components/broadcast/layout-properties"
+import { MotionProperties } from "@/components/broadcast/motion-properties"
 
 export function PropertiesPanel() {
   const draftTheme = useBroadcastStore((s) => s.draftTheme)
@@ -39,6 +40,7 @@ export function PropertiesPanel() {
             <TabsTrigger value="text">Text</TabsTrigger>
             <TabsTrigger value="background">Background</TabsTrigger>
             <TabsTrigger value="layout">Layout</TabsTrigger>
+            <TabsTrigger value="motion">Motion</TabsTrigger>
           </TabsList>
         </div>
 
@@ -51,6 +53,9 @@ export function PropertiesPanel() {
           </TabsContent>
           <TabsContent value="layout" className="mt-0 p-4">
             <LayoutProperties />
+          </TabsContent>
+          <TabsContent value="motion" className="mt-0 p-4">
+            <MotionProperties />
           </TabsContent>
         </ScrollArea>
       </Tabs>

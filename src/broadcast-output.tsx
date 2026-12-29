@@ -3,10 +3,11 @@ import { useRef, useEffect, useCallback } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow"
 import { onThemeFontsLoaded, renderVerse } from "@/lib/verse-renderer"
-import { preloadThemeImages, themeImageCache } from "@/lib/theme-image-cache"
+import { preloadThemeImages, setChurchLogo, themeImageCache } from "@/lib/theme-image-cache"
 import { normalizeTheme } from "@/lib/theme-migrations"
+import { enterTime, leaveTime, motionAt } from "@/lib/verse-motion"
 import "./broadcast-fonts.css"
-import type { BroadcastTheme, VerseRenderData } from "@/types/broadcast"
+import type { BroadcastTheme, Motion, VerseRenderData } from "@/types/broadcast"
 import type { NdiConfigEventPayload, NdiFrameRequest } from "@/types"
 
 /** Convert Uint8Array/Uint8ClampedArray to base64 using Function.apply (avoids spread stack overflow) */
@@ -30,6 +31,7 @@ const OUTPUT_ID = new URLSearchParams(window.location.search).get("output") ?? "
 interface BroadcastPayload {
   theme: BroadcastTheme
   verse: VerseRenderData | null
+  logo?: string | null
 }
 
 function BroadcastCanvas() {
@@ -55,13 +57,17 @@ function BroadcastCanvas() {
     console.debug(`[broadcast-output] ${message}`, meta)
   }, [])
 
-  const draw = useCallback(() => {
+  // What is fully on screen, and the transition being played, if any.
+  const shownRef = useRef<BroadcastPayload | null>(null)
+  const playingRef = useRef(0)
+
+  const draw = useCallback((frame?: { data: BroadcastPayload; motion: Motion }) => {
     const canvas = canvasRef.current
     if (!canvas) return
     const ctx = canvas.getContext("2d")
     if (!ctx) return
 
-    const data = latestData.current
+    const data = frame?.data ?? latestData.current
     if (!data) {
       // Black screen when no data
       ctx.fillStyle = "#000"
@@ -75,6 +81,7 @@ function BroadcastCanvas() {
     const result = renderVerse(ctx, theme, verse, {
       scale: 1,
       imageCache: themeImageCache(),
+      motion: frame?.motion,
     })
     if (!result) {
       ctx.fillStyle = "#000"
@@ -157,6 +164,49 @@ function BroadcastCanvas() {
     pushNdiBurstRef.current = pushNdiBurst
   }, [pushNdiBurst])
 
+  /**
+   * Show `next`: the old verse leaves and the new one arrives, in the theme's
+   * own style. A change of look alone (the same verse) is shown at once.
+   */
+  const play = useCallback((next: BroadcastPayload) => {
+    const prev = shownRef.current
+    const sameWords =
+      (prev?.verse?.reference ?? null) === (next.verse?.reference ?? null) &&
+      prev?.verse?.segments.map((s) => s.text).join(" ") === next.verse?.segments.map((s) => s.text).join(" ")
+    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    const out = prev?.verse ? leaveTime(prev.theme.transition) : 0
+    const inn = next.verse ? enterTime(next.theme.transition) : 0
+    const run = ++playingRef.current
+    if (!prev || sameWords || still || out + inn === 0) {
+      shownRef.current = next
+      draw()
+      pushNdiBurst()
+      return
+    }
+    const start = performance.now()
+    // A hidden window gets few animation frames, but NDI still needs them.
+    const later = (cb: (now: number) => void) =>
+      document.hidden ? setTimeout(() => cb(performance.now()), 1000 / 30) : requestAnimationFrame(cb)
+    const step = (now: number) => {
+      if (run !== playingRef.current) return
+      const t = now - start
+      const { width, height } = next.theme.resolution
+      if (t < out) {
+        draw({ data: prev, motion: motionAt(prev.theme.transition, t / out, false, width, height) })
+      } else if (t < out + inn) {
+        draw({ data: next, motion: motionAt(next.theme.transition, (t - out) / inn, true, width, height) })
+      } else {
+        shownRef.current = next
+        draw()
+        pushNdiBurst()
+        return
+      }
+      void pushNdiFrame()
+      later(step)
+    }
+    later(step)
+  }, [draw, pushNdiBurst, pushNdiFrame])
+
   useEffect(() => {
     // Set initial canvas size
     const canvas = canvasRef.current
@@ -173,6 +223,7 @@ function BroadcastCanvas() {
     const currentWindow = getCurrentWebviewWindow()
     logDebug("Listener registration started", { label: currentWindow.label })
     const unlisten = currentWindow.listen<BroadcastPayload>("broadcast:verse-update", (event) => {
+      setChurchLogo(event.payload.logo ?? null)
       latestData.current = {
         ...event.payload,
         theme: normalizeTheme(event.payload.theme),
@@ -182,8 +233,7 @@ function BroadcastCanvas() {
         hasVerse: Boolean(event.payload.verse),
         themeId: event.payload.theme.id,
       })
-      draw()
-      pushNdiBurst()
+      play(latestData.current)
     })
 
     const unlistenNdiConfig = currentWindow.listen<NdiConfigEventPayload>("broadcast:ndi-config", (event) => {
@@ -229,7 +279,7 @@ function BroadcastCanvas() {
       unlisten.then((fn) => fn())
       unlistenNdiConfig.then((fn) => fn())
     }
-  }, [draw, logDebug, preloadThemeAssets, pushNdiFrame, pushNdiBurst])
+  }, [draw, logDebug, play, preloadThemeAssets, pushNdiFrame, pushNdiBurst])
 
   // Slow keepalive: push one frame every 2s if idle (prevents NDI receivers from dropping the source)
   useEffect(() => {
