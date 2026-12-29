@@ -1,5 +1,27 @@
 import { useEffect, useState } from "react"
-import { ChevronsUpDownIcon, CheckIcon } from "lucide-react"
+import {
+  ChevronsUpDownIcon,
+  CheckIcon,
+  AlignCenterIcon,
+  AlignJustifyIcon,
+  AlignLeftIcon,
+  AlignRightIcon,
+  AlignVerticalJustifyCenterIcon,
+  AlignVerticalJustifyEndIcon,
+  AlignVerticalJustifyStartIcon,
+  CaseLowerIcon,
+  CaseSensitiveIcon,
+  CaseUpperIcon,
+  Layers2Icon,
+  RectangleHorizontalIcon,
+  RemoveFormattingIcon,
+  SparklesIcon,
+  StrikethroughIcon,
+  TypeIcon,
+  TypeOutlineIcon,
+  UnderlineIcon,
+  type LucideIcon,
+} from "lucide-react"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 import { SurfaceControls } from "@/components/broadcast/surface-properties"
 import { Slider } from "@/components/ui/slider"
@@ -259,84 +281,46 @@ function FontControls({ prefix }: { prefix: "verseText" | "reference" }) {
 
       {/* Horizontal Alignment */}
       <div className="flex flex-col gap-1.5">
-        <label className="text-xs font-medium text-muted-foreground">Horizontal Alignment</label>
-        <Select
+        <label className="text-xs font-medium text-muted-foreground">Align</label>
+        <IconChoice
           value={horizontalAlign}
-          onValueChange={(v) => update(`${prefix}.horizontalAlign`, v)}
-        >
-          <SelectTrigger className="w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {HORIZONTAL_ALIGN_OPTIONS
-              .filter((option) => prefix === "verseText" || option.value !== "justify")
-              .map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
-              ))}
-          </SelectContent>
-        </Select>
+          options={HORIZONTAL_ALIGN_OPTIONS.filter((option) => prefix === "verseText" || option.value !== "justify")}
+          icons={{ "left": AlignLeftIcon, "center": AlignCenterIcon, "right": AlignRightIcon, "justify": AlignJustifyIcon }}
+          onChange={(v) => update(`${prefix}.horizontalAlign`, v)}
+        />
       </div>
 
       {/* Vertical Alignment */}
       <div className="flex flex-col gap-1.5">
-        <label className="text-xs font-medium text-muted-foreground">Vertical Alignment</label>
-        <Select
+        <label className="text-xs font-medium text-muted-foreground">Position up or down</label>
+        <IconChoice
           value={verticalAlign}
-          onValueChange={(v) => update(`${prefix}.verticalAlign`, v)}
-        >
-          <SelectTrigger className="w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {VERTICAL_ALIGN_OPTIONS.map((option) => (
-              <SelectItem key={option.value} value={option.value}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+          options={VERTICAL_ALIGN_OPTIONS}
+          icons={{ "top": AlignVerticalJustifyStartIcon, "middle": AlignVerticalJustifyCenterIcon, "bottom": AlignVerticalJustifyEndIcon }}
+          onChange={(v) => update(`${prefix}.verticalAlign`, v)}
+        />
       </div>
 
       {/* Text Transform */}
       <div className="flex flex-col gap-1.5">
-        <label className="text-xs font-medium text-muted-foreground">Text Transform</label>
-        <Select
+        <label className="text-xs font-medium text-muted-foreground">Capitals</label>
+        <IconChoice
           value={textTransform}
-          onValueChange={(v) => update(`${prefix}.textTransform`, v)}
-        >
-          <SelectTrigger className="w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {TEXT_TRANSFORM_OPTIONS.map((option) => (
-              <SelectItem key={option.value} value={option.value}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+          options={TEXT_TRANSFORM_OPTIONS}
+          icons={{ "none": TypeIcon, "uppercase": CaseUpperIcon, "lowercase": CaseLowerIcon, "capitalize": CaseSensitiveIcon }}
+          onChange={(v) => update(`${prefix}.textTransform`, v)}
+        />
       </div>
 
       {/* Text Decoration */}
       <div className="flex flex-col gap-1.5">
-        <label className="text-xs font-medium text-muted-foreground">Text Decoration</label>
-        <Select
+        <label className="text-xs font-medium text-muted-foreground">Line</label>
+        <IconChoice
           value={textDecoration}
-          onValueChange={(v) => update(`${prefix}.textDecoration`, v)}
-        >
-          <SelectTrigger className="w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {TEXT_DECORATION_OPTIONS.map((option) => (
-              <SelectItem key={option.value} value={option.value}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+          options={TEXT_DECORATION_OPTIONS}
+          icons={{ "none": RemoveFormattingIcon, "underline": UnderlineIcon, "line-through": StrikethroughIcon }}
+          onChange={(v) => update(`${prefix}.textDecoration`, v)}
+        />
       </div>
 
       {/* Text Color */}
@@ -731,6 +715,44 @@ function VerseProperties() {
   )
 }
 
+/** A row of icon buttons for a choice, with the name on hover. */
+function IconChoice({
+  value,
+  options,
+  icons,
+  onChange,
+}: {
+  value: string
+  options: readonly { value: string; label: string }[]
+  icons: Record<string, LucideIcon>
+  onChange: (value: string) => void
+}) {
+  return (
+    <div role="radiogroup" className="flex gap-1">
+      {options.map((o) => {
+        const Icon = icons[o.value] ?? TypeIcon
+        const on = o.value === value
+        return (
+          <Button
+            key={o.value}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            aria-label={o.label}
+            title={o.label}
+            size="icon-sm"
+            variant={on ? "secondary" : "ghost"}
+            className={on ? "ring-1 ring-primary" : undefined}
+            onClick={() => onChange(o.value)}
+          >
+            <Icon />
+          </Button>
+        )
+      })}
+    </div>
+  )
+}
+
 const WORD_COLORS = [
   { name: "White", verse: "#ffffff", reference: "#f5f5f4" },
   { name: "Cream", verse: "#fdf6e3", reference: "#e7d8b5" },
@@ -745,10 +767,12 @@ function QuickStyle() {
   const update = useBroadcastStore((s) => s.updateDraftNested)
   if (!draftTheme) return null
   const dark = parseColorOpacity(draftTheme.verseText.color).hex.toLowerCase() < "#808080"
-  const styles: { name: string; apply: () => void }[] = [
-    { name: "Plain", apply: () => { update("verseText.shadow", null); update("verseText.outline", null) } },
+  const styles: { name: string; icon: LucideIcon; apply: () => void }[] = [
+    { name: "Plain",
+      icon: RemoveFormattingIcon, apply: () => { update("verseText.shadow", null); update("verseText.outline", null) } },
     {
       name: "Outline",
+      icon: TypeOutlineIcon,
       apply: () => {
         update("verseText.shadow", null)
         update("verseText.outline", { color: dark ? "#ffffff" : "#000000", width: 4 })
@@ -756,6 +780,7 @@ function QuickStyle() {
     },
     {
       name: "Soft shadow",
+      icon: Layers2Icon,
       apply: () => {
         update("verseText.outline", null)
         update("verseText.shadow", { color: "rgba(0, 0, 0, 0.65)", blur: 14, x: 0, y: 4 })
@@ -763,6 +788,7 @@ function QuickStyle() {
     },
     {
       name: "Glow",
+      icon: SparklesIcon,
       apply: () => {
         update("verseText.outline", null)
         update("verseText.shadow", { color: "rgba(255, 214, 140, 0.9)", blur: 28, x: 0, y: 0 })
@@ -770,6 +796,7 @@ function QuickStyle() {
     },
     {
       name: "Box behind",
+      icon: RectangleHorizontalIcon,
       apply: () =>
         update("textBox", {
           ...draftTheme.textBox,
@@ -787,8 +814,15 @@ function QuickStyle() {
         <label className="text-xs font-medium text-muted-foreground">Quick style</label>
         <div className="flex flex-wrap gap-1.5">
           {styles.map((s) => (
-            <Button key={s.name} size="sm" variant="outline" onClick={s.apply}>
-              {s.name}
+            <Button
+              key={s.name}
+              size="icon"
+              variant="outline"
+              title={s.name}
+              aria-label={s.name}
+              onClick={s.apply}
+            >
+              <s.icon />
             </Button>
           ))}
         </div>
