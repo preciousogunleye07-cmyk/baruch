@@ -12,6 +12,69 @@ import {
 import { Button } from "@/components/ui/button"
 import { SurfaceControls } from "@/components/broadcast/surface-properties"
 import { buildColorWithOpacity, parseColorOpacity } from "@/lib/color-utils"
+import { useState } from "react"
+import { CheckIcon, LoaderCircleIcon } from "lucide-react"
+import { BACKGROUND_LIBRARY, backgroundDataUrl, thumbnailUrl } from "@/lib/background-library"
+
+/** Ready-made pictures, one click to use. Words change colour to stay readable. */
+function BackgroundLibrary() {
+  const draftTheme = useBroadcastStore((s) => s.draftTheme)
+  const update = useBroadcastStore((s) => s.updateDraftNested)
+  const [chosen, setChosen] = useState<string | null>(null)
+  const [loading, setLoading] = useState<string | null>(null)
+  if (!draftTheme) return null
+
+  const choose = async (id: string, light: boolean) => {
+    setLoading(id)
+    try {
+      const url = await backgroundDataUrl(id)
+      const image = draftTheme.background.image
+      update("background.type", "image")
+      update("background.image", {
+        url,
+        fit: "cover",
+        blur: image?.blur ?? 0,
+        brightness: image?.brightness ?? 100,
+        tint: image?.tint ?? null,
+      })
+      const words = light ? "#1c1917" : "#ffffff"
+      update("verseText.color", words)
+      update("reference.color", light ? "#57534e" : "#f5f5f4")
+      setChosen(id)
+    } finally {
+      setLoading(null)
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label className="text-xs font-medium text-muted-foreground">Baruch backgrounds</label>
+      <div className="grid grid-cols-3 gap-1.5">
+        {BACKGROUND_LIBRARY.map((b) => (
+          <button
+            key={b.id}
+            type="button"
+            title={b.name}
+            aria-label={`Use ${b.name}`}
+            onClick={() => void choose(b.id, Boolean(b.light))}
+            className="relative aspect-video overflow-hidden rounded-md border border-border hover:ring-2 hover:ring-primary focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
+          >
+            <img src={thumbnailUrl(b.id)} alt="" loading="lazy" className="size-full object-cover" />
+            {(loading === b.id || chosen === b.id) && (
+              <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-white">
+                {loading === b.id ? <LoaderCircleIcon className="size-4 animate-spin" /> : <CheckIcon className="size-4" />}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+      <p className="text-xs text-muted-foreground">
+        The words switch to dark or light to suit the picture. Your own fonts: install a font on this
+        computer and restart Baruch, and it appears in the font list.
+      </p>
+    </div>
+  )
+}
 
 function SolidSection() {
   const draftTheme = useBroadcastStore((s) => s.draftTheme)
@@ -363,6 +426,8 @@ export function BackgroundProperties() {
           </SelectContent>
         </Select>
       </div>
+
+      <BackgroundLibrary />
 
       {/* Conditional sections */}
       {bgType === "solid" && <SolidSection />}

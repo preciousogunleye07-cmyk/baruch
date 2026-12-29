@@ -731,23 +731,107 @@ function VerseProperties() {
   )
 }
 
+const WORD_COLORS = [
+  { name: "White", verse: "#ffffff", reference: "#f5f5f4" },
+  { name: "Cream", verse: "#fdf6e3", reference: "#e7d8b5" },
+  { name: "Gold", verse: "#f6d28b", reference: "#e8b34b" },
+  { name: "Black", verse: "#1c1917", reference: "#57534e" },
+  { name: "Navy", verse: "#0f1e3d", reference: "#334a7a" },
+]
+
+/** One-click looks for the words, for anyone who doesn't want to fiddle. */
+function QuickStyle() {
+  const draftTheme = useBroadcastStore((s) => s.draftTheme)
+  const update = useBroadcastStore((s) => s.updateDraftNested)
+  if (!draftTheme) return null
+  const dark = parseColorOpacity(draftTheme.verseText.color).hex.toLowerCase() < "#808080"
+  const styles: { name: string; apply: () => void }[] = [
+    { name: "Plain", apply: () => { update("verseText.shadow", null); update("verseText.outline", null) } },
+    {
+      name: "Outline",
+      apply: () => {
+        update("verseText.shadow", null)
+        update("verseText.outline", { color: dark ? "#ffffff" : "#000000", width: 4 })
+      },
+    },
+    {
+      name: "Soft shadow",
+      apply: () => {
+        update("verseText.outline", null)
+        update("verseText.shadow", { color: "rgba(0, 0, 0, 0.65)", blur: 14, x: 0, y: 4 })
+      },
+    },
+    {
+      name: "Glow",
+      apply: () => {
+        update("verseText.outline", null)
+        update("verseText.shadow", { color: "rgba(255, 214, 140, 0.9)", blur: 28, x: 0, y: 0 })
+      },
+    },
+    {
+      name: "Box behind",
+      apply: () =>
+        update("textBox", {
+          ...draftTheme.textBox,
+          enabled: !draftTheme.textBox.enabled,
+          color: dark ? "#ffffff" : "#000000",
+          opacity: 0.55,
+          borderRadius: 18,
+          padding: Math.max(draftTheme.textBox.padding, 40),
+        }),
+    },
+  ]
+  return (
+    <div className="flex flex-col gap-3 border-b border-border pb-4">
+      <div className="flex flex-col gap-1.5">
+        <label className="text-xs font-medium text-muted-foreground">Quick style</label>
+        <div className="flex flex-wrap gap-1.5">
+          {styles.map((s) => (
+            <Button key={s.name} size="sm" variant="outline" onClick={s.apply}>
+              {s.name}
+            </Button>
+          ))}
+        </div>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <label className="text-xs font-medium text-muted-foreground">Word colour</label>
+        <div className="flex gap-2">
+          {WORD_COLORS.map((c) => (
+            <button
+              key={c.name}
+              type="button"
+              title={c.name}
+              aria-label={`${c.name} words`}
+              className="size-7 rounded-full border border-border shadow-sm hover:ring-2 hover:ring-primary focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
+              style={{ background: c.verse }}
+              onClick={() => {
+                update("verseText.color", c.verse)
+                update("reference.color", c.reference)
+              }}
+            />
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function TextProperties() {
   const selectedElement = useBroadcastStore((s) => s.selectedElement)
 
-  if (selectedElement === "reference") {
-    return <ReferenceProperties />
-  }
-
-  if (selectedElement === "verse") {
-    return <VerseProperties />
-  }
-
   return (
-    <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
-      <p className="text-sm font-medium text-muted-foreground">No element selected</p>
-      <p className="text-xs text-muted-foreground">
-        Click on verse, reference, or translation text in the canvas to edit its properties
-      </p>
+    <div className="flex flex-col gap-4">
+      <QuickStyle />
+      {selectedElement === "reference" ? (
+        <ReferenceProperties />
+      ) : selectedElement === "verse" ? (
+        <VerseProperties />
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          For every setting, including outline thickness, shadow and fonts, click the verse or the
+          reference on the picture.
+        </p>
+      )}
     </div>
   )
 }
