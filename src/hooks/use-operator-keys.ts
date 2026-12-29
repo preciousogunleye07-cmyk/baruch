@@ -3,6 +3,7 @@ import { useQuickFindStore } from "@/components/operator/quick-find"
 import { bibleActions } from "@/hooks/use-bible"
 import { presentVerse } from "@/hooks/use-broadcast"
 import { setScreenVisible } from "@/lib/operator-actions"
+import { toggleOverride } from "@/lib/override"
 import { useBibleStore } from "@/stores/bible-store"
 import { useBroadcastStore } from "@/stores/broadcast-store"
 
@@ -51,6 +52,10 @@ export function useOperatorKeys(): void {
         case "b":
         case "B":
           setScreenVisible(!useBroadcastStore.getState().isLive)
+          break
+        case "o":
+        case "O":
+          toggleOverride()
           break
         case "m":
         case "M":

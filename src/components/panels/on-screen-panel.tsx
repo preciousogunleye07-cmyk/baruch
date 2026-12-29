@@ -1,6 +1,8 @@
 import { useEffect } from "react"
 import {
   BellRingIcon,
+  HandIcon,
+  PlayIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   EyeIcon,
@@ -26,6 +28,7 @@ import { bibleActions } from "@/hooks/use-bible"
 import { transcriptionActions } from "@/hooks/use-transcription"
 import { sameVerse, setScreenVisible } from "@/lib/operator-actions"
 import { cn } from "@/lib/utils"
+import { giveBack, useOverrideStore } from "@/lib/override"
 
 /** Shown when Baruch stops hearing, so the operator knows to take over. */
 function ListeningFailed() {
@@ -59,6 +62,39 @@ function ListeningFailed() {
           Listen again
         </Button>
       )}
+    </div>
+  )
+}
+
+/** The media team has taken over with the O key. */
+function TakenOver() {
+  const on = useOverrideStore((s) => s.on)
+  const auto = useBroadcastStore((s) => s.autoLive)
+  // Switching to Auto by hand also ends it.
+  useEffect(() => {
+    if (on && auto) useOverrideStore.setState({ on: false })
+  }, [on, auto])
+  if (!on) return null
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b-2 border-primary bg-primary/20 px-4 py-3"
+    >
+      <HandIcon className="size-5 shrink-0" />
+      <p className="min-w-40 flex-1 text-sm">
+        <span className="font-semibold">You’re in control.</span> Baruch is still listening but won’t
+        change the screen until you continue.
+      </p>
+      <Button size="sm" variant="outline" onClick={() => useQuickFindStore.getState().setOpen(true)}>
+        <SearchIcon />
+        Find a verse
+        <kbd className="ml-1 text-xs opacity-70">/</kbd>
+      </Button>
+      <Button size="sm" onClick={giveBack}>
+        <PlayIcon />
+        Continue
+        <kbd className="ml-1 text-xs opacity-70">O</kbd>
+      </Button>
     </div>
   )
 }
@@ -286,6 +322,7 @@ export function OnScreenPanel() {
         </span>
       </div>
 
+      <TakenOver />
       <div className="flex justify-center bg-black/40 px-4 py-3">
         <CanvasVerse
           theme={theme}
