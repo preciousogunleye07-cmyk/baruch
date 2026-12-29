@@ -105,14 +105,20 @@ function MediaCalled() {
   )
 }
 
-/** Several passages fit what was said, so a person picks. */
+/** Passages Baruch heard but did not put up by itself: one click shows one. */
 function Choices() {
   const choices = useDetectionStore((s) => s.choices)
   const live = useBroadcastStore((s) => s.liveSourceVerse)
   const clear = () => useDetectionStore.getState().setChoices([])
   useEffect(() => clear(), [live])
+  // An old suggestion only gets in the way.
+  useEffect(() => {
+    if (choices.length === 0) return
+    const timer = setTimeout(clear, 45_000)
+    return () => clearTimeout(timer)
+  }, [choices])
 
-  if (choices.length === 0) return null
+  const shown = choices.slice(0, 2)
   const show = (d: DetectionResult) => {
     clear()
     const verse = {
@@ -129,27 +135,62 @@ function Choices() {
     void presentVerse(verse)
     bibleActions.navigateToVerse(d.book_number, d.chapter, d.verse)
   }
+
+  // 1 or 2 on the keyboard picks one, Escape closes.
+  useEffect(() => {
+    if (shown.length === 0) return
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return
+      if (e.key === "Escape") clear()
+      const pick = shown[Number(e.key) - 1]
+      if (pick) {
+        e.preventDefault()
+        show(pick)
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  })
+
+  if (shown.length === 0) return null
   return (
-    <div data-slot="choices" className="border-t border-border px-4 py-3">
-      <div className="mb-2 flex items-center justify-between">
-        <h3 className="text-sm font-semibold">
-          {choices.length > 1 ? "Which one does the pastor mean?" : "Is it this one?"}
+    <div
+      data-slot="choices"
+      role="status"
+      aria-live="polite"
+      className="animate-in fade-in slide-in-from-bottom-2 border-y-2 border-primary bg-primary/15 px-4 py-3"
+    >
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h3 className="flex items-center gap-2 text-sm font-semibold">
+          <span className="size-2 animate-pulse rounded-full bg-primary" />
+          {shown.length > 1 ? "Which one does the pastor mean?" : "The pastor may mean this"}
         </h3>
-        <Button size="icon-sm" variant="ghost" aria-label="Dismiss" title="Dismiss" onClick={clear}>
+        <Button size="icon-sm" variant="ghost" aria-label="Dismiss (Esc)" title="Dismiss (Esc)" onClick={clear}>
           <XIcon />
         </Button>
       </div>
       <ul className="flex flex-col gap-2">
-        {choices.slice(0, 2).map((d) => (
-          <li key={d.verse_ref} className="flex items-center gap-3">
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold">{d.verse_ref}</p>
-              <p className="truncate text-sm text-muted-foreground">{d.verse_text}</p>
-            </div>
-            <Button size="sm" onClick={() => show(d)}>
-              <SendIcon />
-              Put on screen
-            </Button>
+        {shown.map((d, i) => (
+          <li key={d.verse_ref}>
+            <button
+              type="button"
+              onClick={() => show(d)}
+              title={`Put on screen (${i + 1})`}
+              className="flex w-full items-center gap-3 rounded-md bg-background/70 px-3 py-2 text-left hover:bg-background focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
+            >
+              <span className="flex size-6 shrink-0 items-center justify-center rounded bg-primary text-xs font-bold text-primary-foreground">
+                {i + 1}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-base font-semibold">{d.verse_ref}</span>
+                <span className="line-clamp-2 text-sm text-muted-foreground">{d.verse_text}</span>
+              </span>
+              <span className="flex shrink-0 items-center gap-1.5 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground">
+                <SendIcon className="size-4" />
+                Put on screen
+              </span>
+            </button>
           </li>
         ))}
       </ul>

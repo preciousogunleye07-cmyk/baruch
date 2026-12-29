@@ -97,10 +97,10 @@ pub fn start(app: AppHandle, finder: VerseFinder, speech: Speech, active: Arc<At
                         results[i].0.auto_queued = true;
                         shown.push((results[i].0.verse_ref.clone(), Instant::now()));
                     }
-                    let several = results.len() > 1;
                     let results: Vec<DetectionResult> = results.into_iter().map(|(r, _)| r).collect();
                     let _ = app.emit("verse_detections", &results);
-                    if chosen.is_none() && (several || called) {
+                    // Anything not put up by itself is offered in the middle of the screen.
+                    if chosen.is_none() {
                         let _ = app.emit("verse_choices", &results);
                     }
                 }
