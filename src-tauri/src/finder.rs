@@ -2,9 +2,10 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::path::PathBuf;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use rhema_api::{FoundVerse, Listener, VerseFinder};
+use rhema_api::{gate, FoundVerse, Listener, VerseFinder};
 use rhema_detection::{Detection, DetectionSource, MergedDetection, ReadingMode, VerseRef};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -30,8 +31,11 @@ pub fn look_again(speech: &Speech) {
     }
 }
 
-/// Free keys allow only so many questions a minute, usually 15.
-const PAUSE: Duration = Duration::from_secs(5);
+/// The shortest gap between questions. With free keys giving a few hundred
+/// questions a day, asking more often would not last a service.
+const PAUSE: Duration = Duration::from_secs(10);
+/// About what a free Flash-Lite key allows each day.
+pub const DAILY: u32 = 500;
 /// After a failure that is probably only a moment of bad network.
 const PAUSE_AFTER_FAILURE: Duration = Duration::from_secs(4);
 /// A passage put on screen is not put there again for this long, because the
@@ -55,13 +59,20 @@ pub fn start(app: AppHandle, finder: VerseFinder, speech: Speech, active: Arc<At
                 continue;
             }
             let Some((earlier, newest)) = speech.lock().ok().and_then(|mut s| s.question()) else { continue };
-            wait = PAUSE;
             let called = CALLED.swap(false, Ordering::SeqCst);
+            // Greetings, prayers and announcements are not worth a question.
+            if !called && !gate::worth_asking(&newest) && !quotes_scripture(&app, &newest) {
+                log::info!("[FINDER] skipped: {:?}", newest.chars().take(60).collect::<String>());
+                continue;
+            }
+            // Near the day's limit, ask half as often so the service is covered.
+            wait = if used_today(&app) >= DAILY * 4 / 5 { PAUSE * 2 } else { PAUSE };
             let commands = COMMANDS.load(Ordering::SeqCst);
             let screen = on_screen(&app);
             let asked = Instant::now();
             match finder.find(&earlier, &newest, screen.as_deref().unwrap_or_default()).await {
                 Ok(found) => {
+                    counted(&app);
                     if std::mem::take(&mut failures) > 0 {
                         let _ = app.emit("finder_status", None::<String>);
                     }
@@ -118,6 +129,65 @@ pub fn start(app: AppHandle, finder: VerseFinder, speech: Speech, active: Arc<At
         }
         let _ = app.emit("finder_status", None::<String>);
     });
+}
+
+/// Whether five words in a row match a verse, as when a verse is quoted
+/// without any name or story word around it.
+fn quotes_scripture(app: &AppHandle, text: &str) -> bool {
+    let phrases = gate::phrases(text);
+    if phrases.is_empty() {
+        return false;
+    }
+    let managed: State<'_, Mutex<AppState>> = app.state();
+    let Ok(state) = managed.lock() else { return false };
+    let Some(db) = state.bible_db.as_ref() else { return false };
+    phrases.iter().any(|p| db.has_phrase(p).unwrap_or(false))
+}
+
+/// Free keys count questions per day from midnight in California.
+fn today() -> u64 {
+    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    secs.saturating_sub(8 * 3600) / 86_400
+}
+
+static USED: Mutex<Option<(u64, u32)>> = Mutex::new(None);
+
+fn usage_file(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_data_dir().ok().map(|d| d.join("gemini-usage.json"))
+}
+
+/// Questions asked today, kept across restarts.
+pub fn used_today(app: &AppHandle) -> u32 {
+    let Ok(mut used) = USED.lock() else { return 0 };
+    if used.is_none() {
+        let saved = usage_file(app)
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|s| serde_json::from_str::<(u64, u32)>(&s).ok());
+        *used = Some(saved.unwrap_or((today(), 0)));
+    }
+    match *used {
+        Some((day, n)) if day == today() => n,
+        _ => 0,
+    }
+}
+
+fn counted(app: &AppHandle) {
+    let n = used_today(app) + 1;
+    if let Ok(mut used) = USED.lock() {
+        *used = Some((today(), n));
+    }
+    if let Some(file) = usage_file(app) {
+        let _ = std::fs::create_dir_all(file.parent().unwrap_or(&file));
+        let _ = std::fs::write(file, serde_json::json!([today(), n]).to_string());
+    }
+    let _ = app.emit("finder_usage", n);
+}
+
+/// How many questions this computer sent to Gemini today, and about how many a
+/// free key allows.
+#[tauri::command]
+pub fn gemini_usage(app: AppHandle) -> (u32, u32) {
+    (used_today(&app), DAILY)
 }
 
 /// Which passage goes on screen by itself. `None` leaves it to the operator.

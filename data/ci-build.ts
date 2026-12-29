@@ -63,6 +63,7 @@ async function main() {
       KJV_SOURCE,
       BSB_SOURCE,
       ASV_SOURCE,
+      join(DATA_DIR, "sources", "YLT.json"),
       CROSS_REFS
     )
   ) {

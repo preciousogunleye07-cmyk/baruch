@@ -292,6 +292,16 @@ impl BibleDb {
         Ok(results)
     }
 
+    /// Whether any English verse contains these words in this order.
+    pub fn has_phrase(&self, words: &str) -> Result<bool, BibleError> {
+        let conn = self.conn.lock().map_err(|e| BibleError::Internal(e.to_string()))?;
+        let quoted = format!("\"{}\"", words.replace('"', ""));
+        let found = conn
+            .prepare_cached("SELECT 1 FROM verses_fts WHERE verses_fts MATCH ?1 LIMIT 1")?
+            .exists([quoted])?;
+        Ok(found)
+    }
+
     pub fn search_books(&self, query: &str) -> Result<Vec<Book>, BibleError> {
         let conn = self.conn.lock().map_err(|e| BibleError::Internal(e.to_string()))?;
         let pattern = format!("{query}%");

@@ -1,9 +1,10 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { CheckIcon, LoaderCircleIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useSettingsStore } from "@/stores/settings-store"
+import { useTauriEvent } from "@/hooks/use-tauri-event"
 
 /** Key for the Gemini helper that recognises verses the pastor doesn't name. */
 export function VerseFinderSection() {
@@ -12,6 +13,11 @@ export function VerseFinderSection() {
   const [key, setKey] = useState(saved)
   const [status, setStatus] = useState<"idle" | "checking" | "works" | "off">("idle")
   const [error, setError] = useState<string | null>(null)
+  const [usage, setUsage] = useState<[number, number] | null>(null)
+  useEffect(() => {
+    invoke<[number, number]>("gemini_usage").then(setUsage).catch(() => {})
+  }, [])
+  useTauriEvent<number>("finder_usage", (used) => setUsage((u) => [used, u?.[1] ?? 500]))
 
   const submit = async () => {
     setError(null)
@@ -69,6 +75,15 @@ export function VerseFinderSection() {
         )}
       </div>
       {error && <p className="text-sm text-destructive">Saved, but the test failed. {error}</p>}
+      {usage && saved && (
+        <p className="text-sm">
+          Questions sent today: {usage[0]} of about {usage[1]} on a free key.
+          <span className="text-muted-foreground">
+            {" "}
+            Baruch only asks when the words sound like scripture. The count starts again each day.
+          </span>
+        </p>
+      )}
       <p className="text-sm text-muted-foreground">
         Get a free key at aistudio.google.com. It is kept on this computer. The sermon’s words are
         sent to Google, which may use them to improve its products if the key is free.

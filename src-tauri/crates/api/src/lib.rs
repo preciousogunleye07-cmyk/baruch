@@ -7,6 +7,7 @@ pub mod coerce;
 pub mod command;
 pub mod dispatch;
 pub mod error;
+pub mod gate;
 pub mod hearing;
 pub mod http;
 pub mod osc;

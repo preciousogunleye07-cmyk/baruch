@@ -1,6 +1,7 @@
 import { useCallback } from "react"
 import { invoke } from "@tauri-apps/api/core"
 import { toast } from "sonner"
+import { switchVersionByVoice } from "@/lib/voice-version"
 import { useAudioStore } from "@/stores/audio-store"
 import { useDetectionStore } from "@/stores/detection-store"
 import { useSettingsStore } from "@/stores/settings-store"
@@ -96,6 +97,9 @@ export function useTranscription(options?: UseTranscriptionOptions) {
 
   useTauriEvent<string | null>("finder_status", (reason) => {
     useTranscriptStore.getState().setFinderPaused(reason)
+  })
+  useTauriEvent<string | null>("voice_version", (abbreviation) => {
+    switchVersionByVoice(abbreviation)
   })
   useTauriEvent("media_called", () => {
     useTranscriptStore.getState().setMediaCalled(true)

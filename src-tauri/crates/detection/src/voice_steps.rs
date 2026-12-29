@@ -258,6 +258,67 @@ fn is_book(w: &str) -> bool {
     crate::direct::books::BOOKS.iter().any(|b| b.name.to_lowercase().split(' ').any(|part| part.len() > 2 && part == w))
 }
 
+/// A Bible version asked for by voice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VersionAsk {
+    Named(&'static str),
+    /// "Another version": whichever comes next.
+    Another,
+}
+
+impl VersionAsk {
+    /// The abbreviation, or `None` for the next version.
+    pub fn abbreviation(self) -> Option<&'static str> {
+        match self {
+            Self::Named(a) => Some(a),
+            Self::Another => None,
+        }
+    }
+}
+
+/// How versions are spoken. Longer names come first, so "New King James" is
+/// not taken for "King James".
+const VERSIONS: &[(&str, &[&str])] = &[
+    ("NKJV", &["new king james", "nkjv", "n k j v"]),
+    ("KJV", &["king james", "kjv", "k j v", "kjb", "authorised version", "authorized version"]),
+    ("NIV", &["niv", "n i v", "new international"]),
+    ("NLT", &["nlt", "n l t", "new living"]),
+    ("ESV", &["esv", "e s v", "english standard"]),
+    ("NASB", &["nasb", "new american standard"]),
+    ("AMP", &["amplified", "amp version"]),
+    ("MSG", &["message version", "message translation", "message bible", "msg"]),
+    ("CSB", &["csb", "christian standard"]),
+    ("GNT", &["good news", "gnt"]),
+    ("BSB", &["berean", "bsb", "b s b"]),
+    ("ASV", &["american standard", "asv"]),
+    ("NHEB", &["new heart", "nheb"]),
+    ("BBE", &["basic english", "bbe"]),
+    ("YLT", &["young s literal", "youngs literal", "young literal", "ylt"]),
+];
+
+/// "Change to NIV", "read it in the King James", "another version please".
+pub fn version_ask(text: &str) -> Option<VersionAsk> {
+    let w = words(text);
+    let joined = format!(" {} ", w.join(" "));
+    let has = |p: &str| joined.contains(&format!(" {p} "));
+    let asking = w.len() <= 6
+        || [
+            "change", "switch", "use", "give", "show", "read", "put", "display", "project", "bring", "version",
+            "translation", "in", "oya", "abeg", "have", "want", "need", "let", "go",
+        ]
+        .iter()
+        .any(|c| w.iter().any(|x| x == c));
+    if asking {
+        if let Some((abbreviation, _)) = VERSIONS.iter().find(|(_, names)| names.iter().any(|n| has(n))) {
+            return Some(VersionAsk::Named(abbreviation));
+        }
+    }
+    let another = ["another", "different", "next", "other", "change", "switch"]
+        .iter()
+        .any(|a| ["version", "translation"].iter().any(|v| has(&format!("{a} {v}")) || has(&format!("{a} the {v}"))));
+    another.then_some(VersionAsk::Another)
+}
+
 /// "Media team, where is that scripture?" Thanking them is not a call.
 pub fn calls_media(text: &str) -> bool {
     let w = words(text);
@@ -340,6 +401,7 @@ pub struct Utterance {
     /// A direction already opened the chapter this sentence names.
     pub opened: bool,
     called: bool,
+    versioned: bool,
 }
 
 fn same(a: &VerseRef, b: &VerseRef) -> bool {
@@ -378,6 +440,16 @@ impl Utterance {
         }
         self.steps = self.steps.max(all.len());
         all[from..].iter().map(|s| s.go).collect()
+    }
+
+    /// A change of Bible version asked for in this sentence, once.
+    pub fn version_ask(&mut self, text: &str) -> Option<VersionAsk> {
+        if self.versioned {
+            return None;
+        }
+        let ask = version_ask(text)?;
+        self.versioned = true;
+        Some(ask)
     }
 
     /// True once per sentence, when the preacher asks the media team for help.
@@ -434,6 +506,25 @@ mod tests {
         ] {
             assert_eq!(moves(text, true), [go], "{text}");
         }
+    }
+
+    #[test]
+    fn hears_a_version_asked_for() {
+        use VersionAsk::*;
+        for (text, ask) in [
+            ("change to NIV", Named("NIV")), ("can I have the New King James", Named("NKJV")),
+            ("read it in the King James", Named("KJV")), ("switch to n l t please", Named("NLT")),
+            ("abeg give us the amplified", Named("AMP")), ("let us use the new american standard", Named("NASB")),
+            ("another version", Another), ("can I have a different translation", Another),
+            ("change the version", Another), ("ESV", Named("ESV")),
+        ] {
+            assert_eq!(version_ask(text), Some(ask), "{text}");
+        }
+        for text in ["the message of the cross is foolishness to them that perish", "I want to share a message with you this morning about faith and love", "the next verse"] {
+            assert_eq!(version_ask(text), None, "{text}");
+        }
+        let mut u = Utterance::default();
+        assert!(u.version_ask("change to NIV").is_some() && u.version_ask("change to NIV please").is_none());
     }
 
     #[test]

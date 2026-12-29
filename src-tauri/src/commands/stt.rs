@@ -410,6 +410,14 @@ pub async fn start_transcription(
                 let steps = utterance.new_steps(&transcript, is_final, named == Named::New);
                 if named == Named::New {
                     crate::finder::preacher_commanded();
+                    // A verse said by name needs no help from Gemini.
+                    if let Ok(mut s) = speech.lock() {
+                        s.obeyed();
+                    }
+                }
+                if let Some(ask) = utterance.version_ask(&transcript) {
+                    log::info!("[VOICE] version {ask:?}");
+                    let _ = app_clone.emit("voice_version", ask.abbreviation());
                 }
                 obey(&app_clone, &speech, &transcript, &steps, &mut utterance);
                 if utterance.calls_media(&transcript) {
@@ -426,7 +434,12 @@ pub async fn start_transcription(
                 }
                 if named != Named::Nothing || utterance.moved() {
                     log::info!("[DET-SEMANTIC] Skipped — utterance is a spoken reference or command");
-                } else if !check_reading_mode(&app_clone, &transcript) && !only_directions(&transcript) {
+                } else if check_reading_mode(&app_clone, &transcript) {
+                    // The pastor is reading the passage on screen.
+                    if let Ok(mut s) = speech.lock() {
+                        s.obeyed();
+                    }
+                } else if !only_directions(&transcript) {
                     run_semantic_detection(&app_clone, &transcript);
                 }
                 rhema_detection::Utterance::default()

@@ -141,6 +141,7 @@ pub fn run() {
             commands::stt::use_whisper_model,
             commands::stt::follow_verse,
             finder::check_gemini_key,
+            finder::gemini_usage,
             commands::stt::check_cloud_key,
             commands::broadcast::list_monitors,
             commands::broadcast::ensure_broadcast_window,

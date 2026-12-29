@@ -1,5 +1,5 @@
 /**
- * Downloads openly licensed Bible sources (KJV, BSB, ASV) plus the
+ * Downloads openly licensed Bible sources (KJV, BSB, ASV, NHEB, BBE, YLT) plus the
  * cross-references dataset from openbible.info.
  *
  * Copyrighted versions (NIV, NLT, ESV...) are not downloaded. With written
@@ -16,7 +16,7 @@ const DATA_DIR = import.meta.dir
 const SOURCES_DIR = join(DATA_DIR, "sources")
 const CROSS_REFS_DIR = join(DATA_DIR, "cross-refs")
 
-const OPEN_BIBLES = ["KJV", "BSB", "ASV"]
+const OPEN_BIBLES = ["KJV", "BSB", "ASV", "NHEB", "BBE", "YLT"]
 const BIBLE_URL = (name: string) =>
   `https://raw.githubusercontent.com/scrollmapper/bible_databases/master/formats/json/${name}.json`
 

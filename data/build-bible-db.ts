@@ -300,6 +300,27 @@ const TRANSLATIONS_META: Array<{
     language: "en",
     license: "Public Domain",
   },
+  {
+    file: "NHEB.json",
+    abbreviation: "NHEB",
+    title: "New Heart English Bible",
+    language: "en",
+    license: "Public Domain",
+  },
+  {
+    file: "BBE.json",
+    abbreviation: "BBE",
+    title: "Bible in Basic English",
+    language: "en",
+    license: "Public Domain",
+  },
+  {
+    file: "YLT.json",
+    abbreviation: "YLT",
+    title: "Young's Literal Translation",
+    language: "en",
+    license: "Public Domain",
+  },
   // {
   //   file: "LEB.json",
   //   abbreviation: "LEB",
