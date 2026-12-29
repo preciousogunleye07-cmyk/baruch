@@ -1,4 +1,10 @@
-import type { BroadcastTheme } from "@/types/broadcast"
+import goldLineBand from "@/assets/lower-thirds/gold-line.png?inline"
+import glassBand from "@/assets/lower-thirds/glass.png?inline"
+import ribbonBand from "@/assets/lower-thirds/ribbon.png?inline"
+import lightBand from "@/assets/lower-thirds/light.png?inline"
+import royalBand from "@/assets/lower-thirds/royal.png?inline"
+import softFadeBand from "@/assets/lower-thirds/soft-fade.png?inline"
+import type { BroadcastTheme, ThemeImageFill } from "@/types/broadcast"
 
 const baseTheme: Omit<BroadcastTheme, "id" | "name" | "background" | "verseText" | "reference" | "layout" | "transition" | "textBox"> = {
   builtin: true,
@@ -165,7 +171,7 @@ const MODERN_LIGHT: BroadcastTheme = {
 
 // Lower third: transparent background for NDI keying, a text band across the
 // bottom, reference top-left with the verse text underneath it.
-const LOWER_THIRDS: BroadcastTheme = {
+const PLAIN_LOWER_THIRDS: BroadcastTheme = {
   ...baseTheme,
   // Id keeps its original spelling on purpose — it is persisted in every
   // output's themeId and in user themes derived from it, so renaming it would
@@ -320,87 +326,119 @@ const BANNER_SPLIT: BroadcastTheme = {
 }
 
 // Lower-third templates. All see-through behind, for OBS and NDI, and each
-// with a place for the church logo.
+// with a place for the church logo. The bands are drawn pictures, made by
+// scripts/make-lower-thirds.py, kept inside the app so OBS gets them too.
 const lowerThird = (
   id: string,
   name: string,
   change: (t: BroadcastTheme) => Partial<BroadcastTheme>
-): BroadcastTheme => ({ ...LOWER_THIRDS, id: `builtin-lt-${id}`, name, ...change(LOWER_THIRDS) })
+): BroadcastTheme => ({ ...PLAIN_LOWER_THIRDS, id: `builtin-lt-${id}`, name, ...change(PLAIN_LOWER_THIRDS) })
 
-const noSurface = { enabled: false, color: "#000000", opacity: 1, borderRadius: 0, padding: 0, image: null }
+const band = (url: string): ThemeImageFill => ({ url, fit: "stretch", blur: 0, brightness: 100, tint: null })
+const bandBox = (url: string, padding: number, borderRadius = 0) => ({
+  enabled: true,
+  color: "#000000",
+  opacity: 1,
+  borderRadius,
+  padding,
+  image: band(url),
+})
+const inset = { top: 24, right: 24, bottom: 24, left: 24 }
 
-const LT_CLEAN = lowerThird("clean", "Lower third · Clean", (t) => ({
+const LT_GOLD_LINE = lowerThird("gold-line", "Lower third · Gold line", (t) => ({
+  textBox: bandBox(goldLineBand, 40),
+  verseText: { ...t.verseText, color: "#fdf8ec", shadow: null },
+  verseNumbers: { ...t.verseNumbers, color: "#e8b34b" },
+  reference: { ...t.reference, color: "#e8b34b", textTransform: "uppercase", letterSpacing: 4, fontSize: 30 },
+  layout: { ...t.layout, padding: { top: 70, right: 80, bottom: 30, left: 100 } },
+  logo: { visible: true, position: "band-right", size: 12, opacity: 1 },
+  transition: { type: "wipe", duration: 700, easing: "ease-out", direction: "right" },
+}))
+
+// The look every lower third starts with. It keeps the first lower third's id,
+// which outputs and saved looks still point at.
+const LOWER_THIRDS: BroadcastTheme = {
+  ...LT_GOLD_LINE,
+  id: "builtin-broadcast-overlay",
+  name: "Lower third · Gold line",
+}
+
+const LT_GLASS = lowerThird("glass", "Lower third · Glass", (t) => ({
+  textBox: bandBox(glassBand, 32, 30),
+  reference: { ...t.reference, color: "#bfdbfe", letterSpacing: 2 },
+  layout: { ...t.layout, textAreaWidth: 92, textAreaHeight: 30, offsetY: -40, padding: inset },
+  logo: { visible: true, position: "band-left", size: 10, opacity: 1 },
+  transition: { type: "blur", duration: 600, easing: "ease-out", direction: "up" },
+}))
+
+const LT_RIBBON = lowerThird("ribbon", "Lower third · Ribbon", (t) => ({
+  textBox: bandBox(ribbonBand, 30),
+  reference: { ...t.reference, color: "#1c1917", fontWeight: 700, textTransform: "uppercase", letterSpacing: 2, fontSize: 30 },
+  verseText: { ...t.verseText, color: "#ffffff", fontSize: 56 },
+  layout: { ...t.layout, padding: { top: 2, right: 240, bottom: 24, left: 40 }, referenceGap: 34 },
+  logo: { visible: true, position: "top-right", size: 9, opacity: 0.95 },
+  transition: { type: "slide", duration: 600, easing: "ease-out", direction: "right" },
+}))
+
+const LT_LIGHT = lowerThird("light", "Lower third · Light", (t) => ({
+  textBox: bandBox(lightBand, 32, 20),
+  verseText: { ...t.verseText, color: "#1c1917", shadow: null },
+  verseNumbers: { ...t.verseNumbers, color: "#b45309" },
+  reference: { ...t.reference, color: "#b45309", letterSpacing: 2 },
+  layout: { ...t.layout, textAreaWidth: 92, textAreaHeight: 30, offsetY: -40, padding: { ...inset, left: 40 } },
+  logo: { visible: true, position: "band-right", size: 10, opacity: 1 },
+  transition: { type: "rise", duration: 500, easing: "ease-out", direction: "up" },
+}))
+
+const LT_ROYAL = lowerThird("royal", "Lower third · Royal", (t) => ({
+  textBox: bandBox(royalBand, 36),
+  verseText: { ...t.verseText, color: "#ffffff" },
+  verseNumbers: { ...t.verseNumbers, color: "#f6d28b" },
+  reference: { ...t.reference, color: "#f6d28b", textTransform: "uppercase", letterSpacing: 4, fontSize: 30 },
+  layout: { ...t.layout, padding: { top: 60, right: 300, bottom: 30, left: 60 } },
+  logo: { visible: true, position: "band-left", size: 12, opacity: 1 },
+  transition: { type: "lines", duration: 1000, easing: "ease-out", direction: "down" },
+}))
+
+const LT_SOFT = lowerThird("soft", "Lower third · Soft fade", (t) => ({
+  textBox: bandBox(softFadeBand, 36),
+  verseText: { ...t.verseText, fontWeight: 600, shadow: { color: "rgba(0,0,0,0.7)", blur: 14, x: 0, y: 2 } },
+  reference: { ...t.reference, color: "#ffffff", fontSize: 30, textTransform: "uppercase", letterSpacing: 4 },
+  layout: { ...t.layout, padding: { top: 90, right: 120, bottom: 30, left: 120 } },
+  logo: { visible: true, position: "band-left", size: 11, opacity: 1 },
+  transition: { type: "fade", duration: 600, easing: "ease-out", direction: "up" },
+}))
+
+const LT_CLEAN = lowerThird("clean", "Lower third · Words only", (t) => ({
   textBox: { ...t.textBox, enabled: false },
   verseText: {
     ...t.verseText,
     fontWeight: 600,
     shadow: { color: "rgba(0,0,0,0.85)", blur: 18, x: 0, y: 3 },
     outline: { color: "#000000", width: 2 },
-    surface: noSurface,
   },
-  reference: { ...t.reference, color: "#ffffff", fontSize: 30, textTransform: "uppercase", letterSpacing: 4, surface: noSurface },
+  reference: { ...t.reference, color: "#ffffff", fontSize: 30, textTransform: "uppercase", letterSpacing: 4 },
   logo: { visible: true, position: "band-left", size: 12, opacity: 1 },
   transition: { type: "rise", duration: 600, easing: "ease-out", direction: "up" },
 }))
 
-const LT_GLASS = lowerThird("glass", "Lower third · Glass", (t) => ({
-  textBox: { ...t.textBox, enabled: true, color: "#0b1220", opacity: 0.55, borderRadius: 28, padding: 28 },
-  reference: { ...t.reference, color: "#93c5fd" },
-  layout: { ...t.layout, textAreaWidth: 92, offsetY: -40, padding: { top: 24, right: 24, bottom: 24, left: 24 } },
-  logo: { visible: true, position: "band-left", size: 10, opacity: 1 },
-  transition: { type: "fade", duration: 500, easing: "ease-out", direction: "up" },
-}))
-
-const LT_NAVY_GOLD = lowerThird("navy-gold", "Lower third · Navy and gold", (t) => ({
-  textBox: { ...t.textBox, enabled: true, color: "#0f1e3d", opacity: 0.94, borderRadius: 0, padding: 32 },
-  verseText: { ...t.verseText, color: "#fdf6e3" },
-  reference: { ...t.reference, color: "#e8b34b", textTransform: "uppercase", letterSpacing: 3, fontSize: 30 },
-  logo: { visible: true, position: "band-right", size: 11, opacity: 1 },
-  transition: { type: "slide", duration: 600, easing: "ease-out", direction: "right" },
-}))
-
-const LT_LIGHT = lowerThird("light", "Lower third · Light", (t) => ({
-  textBox: { ...t.textBox, enabled: true, color: "#ffffff", opacity: 0.94, borderRadius: 20, padding: 28 },
-  verseText: { ...t.verseText, color: "#1c1917", shadow: null },
-  verseNumbers: { ...t.verseNumbers, color: "#b45309" },
-  reference: { ...t.reference, color: "#b45309" },
-  layout: { ...t.layout, textAreaWidth: 90, offsetY: -36, padding: { top: 24, right: 24, bottom: 24, left: 24 } },
-  logo: { visible: true, position: "band-left", size: 10, opacity: 1 },
-  transition: { type: "rise", duration: 500, easing: "ease-out", direction: "up" },
-}))
-
-const LT_BOLD = lowerThird("bold", "Lower third · Bold", (t) => ({
-  textBox: { ...t.textBox, enabled: true, color: "#000000", opacity: 0.8, borderRadius: 0, padding: 30 },
-  reference: {
-    ...t.reference,
-    color: "#1c1917",
-    textTransform: "uppercase",
-    letterSpacing: 2,
-    fontWeight: 700,
-    surface: { enabled: true, color: "#e8b34b", opacity: 1, borderRadius: 8, padding: 12, image: null },
-  },
-  logo: { visible: true, position: "top-right", size: 9, opacity: 0.95 },
-  transition: { type: "pop", duration: 500, easing: "ease-out", direction: "up" },
-}))
-
-const LT_READING = lowerThird("reading", "Lower third · Line by line", (t) => ({
-  textBox: { ...t.textBox, enabled: true, color: "#111827", opacity: 0.78, borderRadius: 16, padding: 28 },
-  reference: { ...t.reference, color: "#fca5a5" },
-  layout: { ...t.layout, textAreaWidth: 94, offsetY: -30, padding: { top: 24, right: 24, bottom: 24, left: 24 } },
-  logo: { visible: true, position: "band-left", size: 10, opacity: 1 },
-  transition: { type: "lines", duration: 1000, easing: "ease-out", direction: "down" },
-}))
+const PLAIN_LOWER_THIRDS_LIST: BroadcastTheme = {
+  ...PLAIN_LOWER_THIRDS,
+  id: "builtin-lt-plain",
+  name: "Lower third · Plain box",
+}
 
 export const BUILTIN_THEMES: BroadcastTheme[] = [
   CLASSIC_DARK,
   MODERN_LIGHT,
   LOWER_THIRDS,
-  LT_CLEAN,
+  LT_RIBBON,
   LT_GLASS,
-  LT_NAVY_GOLD,
   LT_LIGHT,
-  LT_BOLD,
-  LT_READING,
+  LT_ROYAL,
+  LT_SOFT,
+  LT_CLEAN,
+  PLAIN_LOWER_THIRDS_LIST,
   BANNER_SPLIT,
 ]
 

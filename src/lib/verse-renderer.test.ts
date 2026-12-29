@@ -81,7 +81,7 @@ function stubCtx(): CanvasRenderingContext2D {
 // Lower Thirds' band, derived from the theme so tuning the builtin's
 // proportions doesn't invalidate what these tests actually check: that the
 // backdrop sits at the anchored text area and never follows element boxes.
-const LOWER_THIRDS = BUILTIN_THEMES[2]
+const LOWER_THIRDS = BUILTIN_THEMES.find((t) => t.id === "builtin-lt-plain")!
 const ANCHORED_BAND = {
   x: 0,
   y: 1080 - (LOWER_THIRDS.layout.textAreaHeight / 100) * 1080,
@@ -183,7 +183,7 @@ describe("computeVerseLayoutMetrics — stacked mode", () => {
   })
 
   it("keeps the reference below the verse for position 'below'", () => {
-    const base = BUILTIN_THEMES[2]
+    const base = LOWER_THIRDS
     const theme: BroadcastTheme = {
       ...base,
       reference: { ...base.reference, position: "below" },
@@ -193,8 +193,8 @@ describe("computeVerseLayoutMetrics — stacked mode", () => {
   })
 
   it("puts the Lower Thirds reference above the verse, both flush left", () => {
-    const lowerThirds = BUILTIN_THEMES[2]
-    expect(lowerThirds.name).toBe("Lower Thirds")
+    const lowerThirds = LOWER_THIRDS
+    expect(lowerThirds.name).toBe("Lower third · Plain box")
     const metrics = computeVerseLayoutMetrics(stubCtx(), lowerThirds, VERSE)
     expect(metrics.referenceRect!.y).toBeLessThan(metrics.verseRect!.y)
     // Both share one left edge, inset from the band by the layout padding
@@ -264,7 +264,7 @@ function recordingCtx(): {
 }
 
 function overlayFreeTheme(): BroadcastTheme {
-  const base = BUILTIN_THEMES[2] // Lower Thirds
+  const base = LOWER_THIRDS // Lower Thirds
   return {
     ...base,
     layout: {
@@ -279,7 +279,7 @@ function overlayFreeTheme(): BroadcastTheme {
 describe("computeVerseLayoutMetrics — text box backdrop", () => {
 
   it("equals the anchored text area in stacked mode", () => {
-    const metrics = computeVerseLayoutMetrics(stubCtx(), BUILTIN_THEMES[2], VERSE)
+    const metrics = computeVerseLayoutMetrics(stubCtx(), LOWER_THIRDS, VERSE)
     expect(metrics.textBoxRect).toEqual(metrics.textAreaRect)
     expect(metrics.textBoxRect).toEqual(ANCHORED_BAND)
   })
@@ -326,7 +326,7 @@ describe("surface fills", () => {
   }
 
   function themeWithContainerImage(): BroadcastTheme {
-    const base = BUILTIN_THEMES[2] // Lower Thirds
+    const base = LOWER_THIRDS // Lower Thirds
     return {
       ...base,
       textBox: {
@@ -397,7 +397,7 @@ describe("surface fills", () => {
   })
 
   it("insets the text by the container's padding", () => {
-    const base = BUILTIN_THEMES[2]
+    const base = LOWER_THIRDS
     const padded = computeVerseLayoutMetrics(stubCtx(), base, VERSE)
     const unpadded = computeVerseLayoutMetrics(
       stubCtx(),
@@ -411,7 +411,7 @@ describe("surface fills", () => {
   })
 
   it("ignores container padding when the container is disabled", () => {
-    const base = BUILTIN_THEMES[2]
+    const base = LOWER_THIRDS
     const off = computeVerseLayoutMetrics(
       stubCtx(),
       { ...base, textBox: { ...base.textBox, enabled: false } },
@@ -426,13 +426,13 @@ describe("surface fills", () => {
   })
 
   it("leaves per-element surfaces off when the theme does not define them", () => {
-    const metrics = computeVerseLayoutMetrics(stubCtx(), BUILTIN_THEMES[2], VERSE)
+    const metrics = computeVerseLayoutMetrics(stubCtx(), LOWER_THIRDS, VERSE)
     expect(metrics.referenceSurfaceRect).toBeNull()
     expect(metrics.verseSurfaceRect).toBeNull()
   })
 
   it("hugs the reference text when the reference has its own plate", () => {
-    const base = BUILTIN_THEMES[2]
+    const base = LOWER_THIRDS
     const theme: BroadcastTheme = {
       ...base,
       reference: {
@@ -485,7 +485,7 @@ describe("computeVerseLayoutMetrics — background region", () => {
   })
 
   it("bounds the background to its dimensions at the anchor", () => {
-    const base = BUILTIN_THEMES[2] // bottom-center
+    const base = LOWER_THIRDS // bottom-center
     const theme: BroadcastTheme = {
       ...base,
       layout: { ...base.layout, backgroundWidth: 100, backgroundHeight: 30 },
@@ -500,7 +500,7 @@ describe("computeVerseLayoutMetrics — background region", () => {
   })
 
   it("keeps the text area inside the bounded background", () => {
-    const base = BUILTIN_THEMES[2]
+    const base = LOWER_THIRDS
     const theme: BroadcastTheme = {
       ...base,
       layout: { ...base.layout, backgroundWidth: 80, backgroundHeight: 30 },

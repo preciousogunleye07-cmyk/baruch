@@ -650,10 +650,13 @@ function drawSurface(
   if (!surface?.enabled) return
   ctx.save()
   ctx.globalAlpha = baseOpacity * surface.opacity
-  ctx.fillStyle = surface.color
-  fillRoundRect(ctx, rect, surface.borderRadius)
   if (surface.image) {
+    // A picture paints the whole surface itself, so its see-through parts
+    // (a lower-third band's edges) stay see-through.
     drawImageFill(ctx, surface.image, rect, surface.borderRadius, imageCache)
+  } else {
+    ctx.fillStyle = surface.color
+    fillRoundRect(ctx, rect, surface.borderRadius)
   }
   ctx.restore()
 }
@@ -1314,7 +1317,7 @@ export function computeVerseLayoutMetrics(
 
   const blockHeight =
     scaledTheme.reference.position === "above"
-      ? referenceHeight + verseHeight
+      ? referenceHeight + referenceGap + verseHeight
       : scaledTheme.reference.position === "below"
         ? verseHeight + referenceGap + referenceHeight
         : verseHeight + referenceHeight
@@ -1329,7 +1332,7 @@ export function computeVerseLayoutMetrics(
   let verseRect: VerseLayoutRect
   if (scaledTheme.reference.position === "above") {
     const refY = blockStartY
-    const verseY = blockStartY + referenceHeight
+    const verseY = blockStartY + referenceHeight + referenceGap
     referenceRect = rectForAlignedText(
       referenceAlign === "justify" ? "left" : referenceAlign,
       referenceDrawX,
