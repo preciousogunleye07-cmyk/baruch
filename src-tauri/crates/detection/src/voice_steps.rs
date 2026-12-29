@@ -29,11 +29,32 @@ pub struct VoiceStep {
 }
 
 fn words(text: &str) -> Vec<String> {
-    text.to_lowercase()
+    let mut w: Vec<String> = text
+        .to_lowercase()
         .split(|c: char| !c.is_alphanumeric() && c != ':')
         .filter(|w| !w.is_empty())
         .map(ToString::to_string)
-        .collect()
+        .collect();
+    // Speech-to-text often writes "next verse" as one word: "Lexus". Only in
+    // a short command, so "he drove a Lexus" in a story is left alone.
+    if w.len() <= 4 {
+        let joined = ["lexus", "lexis", "nexus", "nexis", "lexu", "nextverse", "nexverse", "lexverse", "nexvers"];
+        if let Some(i) = w.iter().position(|x| joined.contains(&x.as_str())) {
+            w.splice(i..=i, ["next".to_string(), "verse".to_string()]);
+        }
+    }
+    // "Neck's verse", "lex verse", "nest verse".
+    if let Some(i) = w.windows(3).position(|p| p[0] == "neck" && p[1] == "s" && is_verse(&p[2])) {
+        w.remove(i + 1);
+    }
+    for i in 0..w.len().saturating_sub(1) {
+        if matches!(w[i].as_str(), "neck" | "necks" | "nex" | "lex" | "nest" | "nets" | "lets") && is_verse(&w[i + 1]) {
+            if w[i] != "lets" || w.len() <= 3 {
+                w[i] = "next".to_string();
+            }
+        }
+    }
+    w
 }
 
 /// "Verse", or what speech-to-text writes for it right after "next".
@@ -537,6 +558,14 @@ mod tests {
         }
         let mut u = Utterance::default();
         assert_eq!([u.calls_media("media"), u.calls_media("media team"), u.calls_media("media team please")], [true, false, false]);
+    }
+
+    #[test]
+    fn next_verse_heard_as_one_word() {
+        for text in ["Lexus", "Lexus please", "okay Lexus", "nexus", "neck's verse", "lex verse"] {
+            assert_eq!(steps(text, true), [1], "{text}");
+        }
+        assert!(steps("he drove a brand new Lexus to church", true).is_empty());
     }
 
     #[test]
