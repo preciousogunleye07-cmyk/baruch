@@ -327,6 +327,7 @@ export function OnScreenPanel() {
         <CanvasVerse
           theme={theme}
           verse={liveVerse}
+          animate
           className={cn(
             "max-w-[calc((100vh-400px)*16/9)] min-w-60 transition-opacity",
             !isLive && "opacity-40"

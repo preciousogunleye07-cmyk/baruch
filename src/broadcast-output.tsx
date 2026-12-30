@@ -173,11 +173,12 @@ function BroadcastCanvas() {
     const sameWords =
       (prev?.verse?.reference ?? null) === (next.verse?.reference ?? null) &&
       prev?.verse?.segments.map((s) => s.text).join(" ") === next.verse?.segments.map((s) => s.text).join(" ")
-    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    // The look's animation is the media team's choice ("None" turns it off),
+    // so the computer's reduce-motion setting doesn't override it here.
     const out = prev?.verse ? leaveTime(prev.theme.transition) : 0
     const inn = next.verse ? enterTime(next.theme.transition) : 0
     const run = ++playingRef.current
-    if (!prev || sameWords || still || out + inn === 0) {
+    if (sameWords || out + inn === 0) {
       shownRef.current = next
       draw()
       pushNdiBurst()
@@ -191,7 +192,7 @@ function BroadcastCanvas() {
       if (run !== playingRef.current) return
       const t = now - start
       const { width, height } = next.theme.resolution
-      if (t < out) {
+      if (t < out && prev) {
         draw({ data: prev, motion: motionAt(prev.theme.transition, t / out, false, width, height) })
       } else if (t < out + inn) {
         draw({ data: next, motion: motionAt(next.theme.transition, (t - out) / inn, true, width, height) })

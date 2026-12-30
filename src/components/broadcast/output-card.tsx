@@ -82,6 +82,7 @@ export function OutputCard({
           <CanvasVerse
             theme={theme}
             verse={isLive && onAir ? liveVerse : null}
+            animate
             className={cn("aspect-video w-full", !onAir && "opacity-45 saturate-50")}
           />
         ) : (
