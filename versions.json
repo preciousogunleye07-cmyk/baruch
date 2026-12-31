@@ -1,0 +1,22 @@
+{
+  "windows": {
+    "file": "Baruch-windows-x64-setup.exe",
+    "version": "0.6.5",
+    "mb": 26
+  },
+  "macIntel": {
+    "file": "Baruch-macos-intel.dmg",
+    "version": "0.6.5",
+    "mb": 41
+  },
+  "macArm": {
+    "file": "Baruch-macos-arm64.dmg",
+    "version": "0.3.3",
+    "mb": 35
+  },
+  "linux": {
+    "file": "Baruch-linux-amd64.deb",
+    "version": "0.3.3",
+    "mb": 38
+  }
+}

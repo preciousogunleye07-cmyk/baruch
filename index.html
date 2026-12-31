@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Download Baruch</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<meta name="description" content="Baruch listens while the pastor preaches and puts the Bible verse on screen. Test version for Windows, Mac and Linux.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:#fff;--ink:#210a19;--soft:#6b4d60;--line:#dccbd5;--btn:#43082f;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#170611;--ink:#f8edf3;--soft:#c9a9bb;--line:#4a2a3d;--btn:#ff8a6e;--on:#2b0a1f}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Lexend,Verdana,sans-serif}
+h1{font-size:clamp(32px,5vw,52px);line-height:1.08;font-weight:600;margin:0 0 14px}h2{font-size:24px;font-weight:600;margin:0 0 12px;line-height:1.25}h3{font-size:18px;font-weight:600;margin:0 0 6px}p{margin:0 0 12px}
+.wrap{max-width:1080px;margin:0 auto;padding:0 20px}a{color:inherit}:focus-visible{outline:3px solid #ff6f4f;outline-offset:3px}.soft{color:var(--soft);font-size:15px}
+.top{background:#43082f;color:#fff;padding:clamp(36px,6vw,76px) 0}.top .wrap{display:grid;grid-template-columns:1fr 1.15fr;gap:40px;align-items:center}
+.top p{max-width:34em;color:#f3dfe9}.screen{background:#21051a;border-radius:10px;padding:clamp(22px,4vw,44px);min-height:270px;display:flex;flex-direction:column;justify-content:center;box-shadow:0 18px 50px #0006}
+.screen q{quotes:none;font-size:clamp(21px,2.7vw,32px);line-height:1.35;font-weight:500}.screen b{color:#ffb09d;margin-top:14px;font-weight:600}.heard{color:#cba5bb;font-size:15px;margin-bottom:18px}
+section{padding:44px 0 4px}.list{border-top:1px solid var(--line)}.row{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;padding:18px 0;border-bottom:1px solid var(--line)}.row div{flex:1 1 300px}.row.off{opacity:.65}
+.get{display:inline-block;background:var(--btn);color:var(--on);text-decoration:none;font-weight:600;padding:12px 22px;border-radius:8px}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:30px 48px}ol{margin:0;padding-left:22px}li{margin-bottom:8px}footer{margin-top:44px;padding:22px 0 40px;border-top:1px solid var(--line)}
+@media(max-width:760px){.top .wrap,.cols{grid-template-columns:minmax(0,1fr)}.get{width:100%;text-align:center}}
+</style></head><body>
+<header class="top"><div class="wrap"><div><h1>Baruch puts the verse on screen as it’s preached</h1>
+<p>It listens to the sermon, catches “John chapter 1 verse 1”, and shows it on the projector or in OBS.</p><p>This is a test version. Expect some rough edges.</p></div>
+<div class="screen"><span class="heard">Heard: “Open your Bible to John 1:1”</span><q>In the beginning was the Word, and the Word was with God, and the Word was God.</q><b>John 1:1</b></div></div></header>
+<main class="wrap"><section><h2>Choose your computer</h2><div class="list" id="list"><p class="soft" style="padding:18px 0">Loading downloads…</p></div>
+<p class="soft" style="margin-top:12px">Not sure which Mac? Click the Apple logo, then About This Mac. “Intel” means Intel. “M1” or any other M number means Apple Silicon.</p></section>
+<section><h2>Your computer will warn you the first time</h2><p>Baruch isn’t signed with Apple or Microsoft yet, so they can’t vouch for it. Only install it if you got this link from someone you trust.</p>
+<div class="cols"><div><h3>On a Mac</h3><ol><li>Open the download and drag Baruch into Applications.</li><li>In Applications, right-click Baruch and choose Open.</li><li>Choose Open again. If there’s no Open button, go to Privacy &amp; Security in your settings and click Open Anyway.</li><li>Allow the microphone.</li></ol></div>
+<div><h3>On Windows</h3><ol><li>Open the download.</li><li>If a blue box appears, click More info, then Run anyway.</li><li>Follow the installer, then open Baruch.</li><li>Allow the microphone if asked.</li></ol></div></div></section>
+<section><h2>Test it</h2><div class="cols"><div><ol><li>Connect to the internet and make sure Google Chrome is installed.</li><li>Click Start listening. A Chrome tab opens. Choose Allow for the microphone and keep that tab open.</li><li>Go back to Baruch and speak. To listen without internet, click “Listening with” and choose Offline.</li></ol></div>
+<div><p>Say “John 1:1”, then “Romans 8:28”, then “next verse”.</p><p>Tell the person who sent you this link what it caught, what it missed and how fast it was.</p></div></div></section>
+<footer class="soft">Bible text: Berean Standard Bible, King James Version and American Standard Version. Based on <a href="https://github.com/openbezal/rhema">Rhema by OpenBezal</a>, MIT licence.</footer></main>
+<script>
+(function(){
+  var kinds=[['windows','Windows','Windows 10 or 11, 64-bit'],['macIntel','Mac with Intel','macOS 11 Big Sur or newer'],['macArm','Mac with Apple Silicon','M1 or newer, macOS 11 or newer'],['linux','Linux','Ubuntu, Debian or Mint, 64-bit (.deb)']];
+  var ua=navigator.userAgent,mine=/Windows/.test(ua)?'windows':/Mac/.test(ua)&&!/iPhone|iPad/.test(ua)?'mac':/Linux/.test(ua)&&!/Android/.test(ua)?'linux':'';
+  kinds.sort(function(a,b){return (b[0].indexOf(mine)===0&&mine?1:0)-(a[0].indexOf(mine)===0&&mine?1:0)});
+  var list=document.getElementById('list');
+  fetch('versions.json').then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(v){
+    list.textContent='';
+    kinds.forEach(function(k){var f=v[k[0]],row=document.createElement('div'),d=document.createElement('div'),h=document.createElement('h3'),s=document.createElement('span');
+      row.className='row'+(f?'':' off');h.textContent=k[1];s.className='soft';s.textContent=k[2]+(f?'. Version '+f.version+', '+f.mb+' MB':'. Coming soon');d.append(h,s);row.append(d);
+      if(f){var a=document.createElement('a');a.className='get';a.href='files/'+f.file;a.textContent='Download';a.setAttribute('aria-label','Download for '+k[1]);row.append(a)}
+      list.append(row)})
+  }).catch(function(){list.textContent='The downloads did not load. Please refresh the page.'});
+})();
+</script></body></html>
